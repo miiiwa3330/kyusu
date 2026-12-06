@@ -43,16 +43,10 @@
       <div id="bubble"></div>
 
       <footer id="controls" hidden>
-        <p id="hint">タップで叩く・右へ傾けて注ぐ・上へ払って投げ割る</p>
-        <div class="buttons">
-          <div id="throw-guide" class="act throw" aria-hidden="true">
-            <svg viewBox="0 0 48 48"><path d="M24 6l12 14h-8v20h-8V20h-8z" /></svg>
-            <span>割る<small>急須を奥へ投げる</small></span>
-          </div>
-          <button id="btn-ship" class="act ship" type="button">
-            <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M6 16l18-9 18 9v18L24 43 6 34z" /><path d="M6 16l18 9 18-9M24 25v18" fill="none" /></svg>
-            <span>出荷</span>
-          </button>
+        <p id="hint">タップで叩く・持って右へ傾けると注ぐ</p>
+        <div class="guides" aria-hidden="true">
+          <span id="guide-smash" class="guide smash">↑ 奥へ投げて<b>割る</b></span>
+          <span id="guide-ship" class="guide ship">↓ 下へ払って<b>出荷</b></span>
         </div>
       </footer>
 
@@ -65,7 +59,7 @@
         <div class="title-body">
           <ul class="rules">
             <li><b class="shu">割る</b><span>不良品は、上へ払って奥の壁へ投げつける<small>良品を割ると、もったいない</small></span></li>
-            <li><b class="ai">出荷</b><span>良品は出荷して売上に<small>不良品を出すと、クレーム</small></span></li>
+            <li><b class="ai">出荷</b><span>良品は、下へ払って出荷する<small>不良品を出すと、クレーム</small></span></li>
             <li><b class="paper">叩く</b><span>急須をタップして音を聞く<small>澄んだ音か、鈍い音か</small></span></li>
             <li><b class="mizu">注ぐ</b><span>指で持って、右へ傾ける<small>水がすっと切れるか、まっすぐ出るか</small></span></li>
           </ul>

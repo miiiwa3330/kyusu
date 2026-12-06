@@ -33,6 +33,13 @@ const shot = async (name) => {
 };
 const wait = (ms) => page.waitForTimeout(ms);
 // 割る：急須を持って、上（奥）へ払って離す
+// 出荷：急須を下（手前）へ払って離す
+const flickDown = async () => {
+  await page.mouse.move(195, 380);
+  await page.mouse.down();
+  await page.mouse.move(195, 560, { steps: 5 });
+  await page.mouse.up();
+};
 const flick = async (dx = 0) => {
   await page.mouse.move(195, 470);
   await page.mouse.down();
@@ -69,13 +76,13 @@ await wait(150);
 await shot('07-tap');
 
 // 出荷
-await page.dispatchEvent('#btn-ship', 'pointerdown');
-await wait(120);
+await flickDown();
+await wait(90);
 await shot('08-ship');
 
 // しばらく交互に判定して、山と札を見る
 for (let i = 0; i < 14; i++) {
-  if (i % 3 === 0) await page.dispatchEvent('#btn-ship', 'pointerdown');
+  if (i % 3 === 0) await flickDown();
   else await flick(((i % 5) - 2) * 40);
   await wait(260);
 }

@@ -450,21 +450,17 @@ a {
   }
 }
 
-/* ───── 下の大きなボタン ───── */
+/* ───── 下の案内（ボタンはない。割る＝上へ投げる、出荷＝下へ払う） ───── */
 #controls {
   position: absolute;
   z-index: 5;
   left: 0;
   right: 0;
   bottom: 0;
-  padding: 0 14px calc(var(--safe-bottom) + 14px);
-  background: linear-gradient(rgba(10, 8, 6, 0), rgba(10, 8, 6, 0.85) 45%);
-  /* 下の帯から上へ払っても投げられるよう、ボタン以外は画面（急須）へ通す */
+  padding: 0 14px calc(var(--safe-bottom) + 16px);
+  background: linear-gradient(rgba(10, 8, 6, 0), rgba(10, 8, 6, 0.7) 60%);
+  /* 案内の上から払っても急須に届くよう、すべて画面（急須）へ通す */
   pointer-events: none;
-}
-
-#controls button {
-  pointer-events: auto;
 }
 
 #hint {
@@ -476,88 +472,65 @@ a {
   transition: opacity 0.4s;
 }
 
-.buttons {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
+.guides {
+  display: flex;
+  justify-content: space-between;
   gap: 12px;
 }
 
-.act {
-  height: 96px;
-  border-radius: 16px;
+.guide {
+  flex: 1;
   display: flex;
-  align-items: center;
+  align-items: baseline;
   justify-content: center;
-  gap: 8px;
+  gap: 6px;
+  padding: 10px 0;
+  border-radius: 12px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--muted);
+  border: 1.5px dashed rgba(255, 240, 220, 0.18);
+}
+
+.guide b {
   font-family: var(--font-brush);
-  font-size: 38px;
-  color: #fff7ec;
-  box-shadow: 0 6px 0 rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.25);
-  transition: transform 0.05s, box-shadow 0.05s;
-  touch-action: manipulation;
-}
-
-.act svg {
-  width: 34px;
-  height: 34px;
-  fill: currentColor;
-  stroke: currentColor;
-  stroke-width: 2;
-  stroke-linejoin: round;
-}
-
-.act.ship svg path:first-child {
-  fill: rgba(255, 255, 255, 0.18);
-}
-
-.act.throw {
-  border: 2px dashed rgba(224, 82, 56, 0.75);
-  color: #ff9c82;
-  box-shadow: none;
-  background: rgba(208, 64, 42, 0.08);
-  flex-direction: row;
-}
-
-.act.throw span {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
+  font-weight: 400;
+  font-size: 24px;
   line-height: 1;
 }
 
-.act.throw small {
-  font-family: var(--font);
-  font-size: 11px;
-  font-weight: 700;
-  margin-top: 6px;
-  color: var(--muted);
+.guide.smash b {
+  color: #ff8f73;
 }
 
-.act.throw svg {
-  stroke-width: 0;
+.guide.ship b {
+  color: #8fb4e8;
 }
 
-.act.throw.flick {
-  animation: flick 0.32s ease-out;
+.guide.smash.flick {
+  animation: flick-smash 0.32s ease-out;
 }
 
-@keyframes flick {
+.guide.ship.flick {
+  animation: flick-ship 0.32s ease-out;
+}
+
+@keyframes flick-smash {
   0% {
-    background: rgba(208, 64, 42, 0.45);
+    background: rgba(208, 64, 42, 0.5);
   }
   100% {
-    background: rgba(208, 64, 42, 0.08);
+    background: transparent;
   }
 }
 
-.act.ship {
-  background: linear-gradient(#3d669e, var(--ai-deep));
-}
-
-.act.pressed,
-.act:active {
-  transform: translateY(4px) scale(0.98);
-  box-shadow: 0 2px 0 rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+@keyframes flick-ship {
+  0% {
+    background: rgba(47, 84, 135, 0.6);
+  }
+  100% {
+    background: transparent;
+  }
 }
 
 /* ───── 画面（タイトル・結果・ランキング・共有） ───── */

@@ -340,16 +340,10 @@ function decide(d: 'smash' | 'ship') {
   if (mode !== 'playing' || !session) return;
   // 持っている急須は、その場で手を離して判定する
   endHold();
-  if (d === 'ship') {
-    const btn = $('#btn-ship');
-    btn.classList.add('pressed');
-    setTimeout(() => btn.classList.remove('pressed'), 90);
-  } else {
-    const g = $('#throw-guide');
-    g.classList.remove('flick');
-    void g.offsetWidth;
-    g.classList.add('flick');
-  }
+  const g = $(d === 'ship' ? '#guide-ship' : '#guide-smash');
+  g.classList.remove('flick');
+  void g.offsetWidth;
+  g.classList.add('flick');
   session.decide(d);
 }
 
@@ -364,25 +358,20 @@ function tapKyusu() {
   hud.onomatopoeia(k.cues.dull);
 }
 
-$('#btn-ship').addEventListener('pointerdown', (e) => {
-  e.preventDefault();
-  sfx.unlock();
-  decide('ship');
-});
-
 // 画面：タップで叩く。指を置いたまま動かすと急須を持ち、注ぎ口の側（右）へ押すと傾いて注げる。
-// 上（奥）へ勢いよく払って離すと、奥の壁へ投げて割る
+// 上（奥）へ勢いよく払って離すと奥の壁へ投げて割る。下（手前）へ払って離すと出荷
 let holdPointer: number | null = null;
 let down: { id: number; x: number; y: number } | null = null;
 /** 直近の指の動き（払った速さを測る） */
 let trail: { t: number; x: number; y: number }[] = [];
 /** 投げた向きと強さ（割る演出に渡す） */
 let throwAim: { x: number; y: number; power: number } | null = null;
-/** 投げたと見なす速さ（px/ms、上向き）と、動かした長さ（px） */
-const THROW_SPEED = 0.6;
-const THROW_DIST = 40;
+/** 払ったと見なす速さ（px/ms、上か下向き）と、動かした長さ（px） */
+const FLICK_SPEED = 0.6;
+const FLICK_DIST = 40;
 
-function flickOf(e: PointerEvent): { x: number; y: number; power: number } | null {
+type Flick = { dir: 'up' | 'down'; x: number; y: number; power: number };
+function flickOf(e: PointerEvent): Flick | null {
   if (!down) return null;
   const now = e.timeStamp;
   const recent = trail.filter((p) => now - p.t < 100);
@@ -390,9 +379,13 @@ function flickOf(e: PointerEvent): { x: number; y: number; power: number } | nul
   if (!first || now - first.t < 8) return null;
   const vx = (e.clientX - first.x) / (now - first.t);
   const vy = (e.clientY - first.y) / (now - first.t);
+  // 縦の動きが横より大きいときだけ
+  if (Math.abs(vy) < FLICK_SPEED || Math.abs(vy) < Math.abs(vx) * 0.8) return null;
+  if (vy > 0) return e.clientY - down.y >= FLICK_DIST ? { dir: 'down', x: 0, y: 0, power: 1 } : null;
   const up = -vy;
-  if (up < THROW_SPEED || down.y - e.clientY < THROW_DIST || up < Math.abs(vx) * 0.8) return null;
+  if (down.y - e.clientY < FLICK_DIST) return null;
   return {
+    dir: 'up',
     x: Math.max(-1, Math.min(1, vx / up)),
     y: Math.max(-1, Math.min(1, (up - 1.2) / 1.2)),
     power: Math.max(0.9, Math.min(1.45, 0.9 + (up - 0.6) * 0.3)),
@@ -432,8 +425,10 @@ function endHold() {
     const flick = e.type === 'pointerup' && mode === 'playing' ? flickOf(e) : null;
     down = null;
     if (flick && session?.current) {
-      throwAim = flick;
-      decide('smash');
+      if (flick.dir === 'up') {
+        throwAim = flick;
+        decide('smash');
+      } else decide('ship');
       return;
     }
     if (holdPointer === e.pointerId) {

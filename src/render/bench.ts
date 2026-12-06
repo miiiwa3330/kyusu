@@ -355,7 +355,7 @@ export class Bench {
     return model;
   }
 
-  /** 出荷：右へ流す */
+  /** 出荷：手前（画面の下）へ滑らせて流す */
   ship() {
     const model = this.current;
     if (!model) return;
@@ -466,8 +466,10 @@ export class Bench {
         r.position.y = PED_H + 1.4 * (1 - easeInCubic(k));
       } else {
         const from = m.from ?? new THREE.Vector3(0, PED_H, 0);
-        r.position.x = from.x + (3.2 - from.x) * easeInCubic(k);
-        r.position.y = THREE.MathUtils.lerp(from.y, PED_H, k) + Math.sin(k * Math.PI) * 0.12;
+        const e = easeInCubic(k);
+        r.position.x = from.x * (1 - e * 0.5);
+        r.position.y = THREE.MathUtils.lerp(from.y, PED_H - 0.1, e) + Math.sin(k * Math.PI) * 0.06;
+        r.position.z = from.z + (2.9 - from.z) * e;
         r.rotation.z = (m.fromTilt ?? 0) * (1 - k);
       }
     }
