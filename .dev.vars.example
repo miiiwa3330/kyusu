@@ -1,0 +1,3 @@
+# 手元の開発用。.dev.vars に写して使う（.dev.vars はコミットしない）
+# ランキングの「遊びの券」に署名する秘密の値。本番は wrangler secret put RUN_SECRET --env production で入れる
+RUN_SECRET=dev-secret-change-me

@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no" />
+    <meta name="theme-color" content="#14100c" />
+    <title>急須鑑定 ─ 割るか、出すか。</title>
+    <meta name="description" content="次々に来る急須を叩いて鑑定し、不良品は叩き割る。60秒の検品ゲーム。" />
+    <meta property="og:title" content="急須鑑定 ─ 割るか、出すか。" />
+    <meta property="og:description" content="次々に来る急須を叩いて鑑定し、不良品は叩き割る。60秒の検品ゲーム。" />
+    <meta property="og:type" content="website" />
+    <meta property="og:image" content="/og.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Zen+Antique&family=Zen+Kaku+Gothic+New:wght@500;700;900&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <div id="app">
+      <div id="stage"></div>
+      <div id="flash"></div>
+      <div id="vignette"></div>
+
+      <header id="hud" hidden>
+        <div class="hud-money">
+          <span class="hud-label">売上</span>
+          <span id="score" class="num">0</span><span class="yen">円</span>
+        </div>
+        <div class="hud-time">
+          <span class="hud-label">残り</span>
+          <span id="time" class="num">60</span>
+        </div>
+        <div id="timebar"><i></i></div>
+      </header>
+      <div id="combo" hidden><b>0</b>コンボ <em>×1</em></div>
+      <div id="tags"></div>
+      <div id="banner"></div>
+      <div id="bubble"></div>
+
+      <footer id="controls" hidden>
+        <p id="hint">急須をタップすると、叩いて音を聞ける</p>
+        <div class="buttons">
+          <button id="btn-smash" class="act smash" type="button">
+            <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M8 13l12-7 6 10-12 7z" /><path d="M19 19l4-2 16 25-4 2z" /></svg>
+            <span>割る</span>
+          </button>
+          <button id="btn-ship" class="act ship" type="button">
+            <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M6 16l18-9 18 9v18L24 43 6 34z" /><path d="M6 16l18 9 18-9M24 25v18" fill="none" /></svg>
+            <span>出荷</span>
+          </button>
+        </div>
+      </footer>
+
+      <section id="title" class="screen">
+        <div class="title-head">
+          <p class="kicker">窯元の検品場</p>
+          <h1>急須鑑定</h1>
+          <p class="tagline">割るか、出すか。</p>
+        </div>
+        <div class="title-body">
+          <ul class="rules">
+            <li><b class="shu">割る</b><span>不良品は叩き割る<small>良品を割ると、もったいない</small></span></li>
+            <li><b class="ai">出荷</b><span>良品は出荷して売上に<small>不良品を出すと、クレーム</small></span></li>
+            <li><b class="paper">叩く</b><span>急須をタップして音を聞く<small>澄んだ音か、鈍い音か</small></span></li>
+          </ul>
+          <p class="lead">60秒で、いくら稼げるか。<br />まれに名品・国宝級がまぎれている。</p>
+          <button id="btn-start" class="primary" type="button">はじめる</button>
+          <button id="btn-ranking" class="ghost" type="button">ランキング</button>
+          <p id="best" class="best"></p>
+        </div>
+      </section>
+
+      <section id="result" class="screen" hidden>
+        <div class="sheet">
+          <p class="kicker">本日の検品</p>
+          <p class="result-score"><span id="r-score" class="num">0</span><span class="yen">円</span></p>
+          <p id="r-newbest" class="newbest" hidden>自己ベスト更新</p>
+          <dl class="stats">
+            <div><dt>検品</dt><dd><span id="r-inspected">0</span>個</dd></div>
+            <div><dt>正解率</dt><dd><span id="r-accuracy">0</span>%</dd></div>
+            <div><dt>最大コンボ</dt><dd id="r-combo">0</dd></div>
+            <div><dt>割った</dt><dd><span id="r-smashed">0</span>個</dd></div>
+            <div><dt>クレーム</dt><dd><span id="r-claims">0</span>件</dd></div>
+          </dl>
+          <div id="r-best" class="highlight"></div>
+          <div id="r-wasted" class="highlight wasted"></div>
+          <div id="r-rank" class="rankbox"></div>
+          <div class="result-actions">
+            <button id="btn-retry" class="primary" type="button">もう一度</button>
+            <div class="row">
+              <button id="btn-share" class="ghost" type="button">結果を共有</button>
+              <button id="btn-result-ranking" class="ghost" type="button">ランキング</button>
+            </div>
+            <button id="btn-home" class="link" type="button">タイトルへ</button>
+          </div>
+        </div>
+      </section>
+
+      <section id="ranking" class="screen" hidden>
+        <div class="sheet">
+          <div class="sheet-head">
+            <h2>ランキング</h2>
+            <button class="close" data-close type="button" aria-label="閉じる">×</button>
+          </div>
+          <div class="tabs" role="tablist">
+            <button role="tab" data-period="today" aria-selected="true" type="button">今日</button>
+            <button role="tab" data-period="all" aria-selected="false" type="button">歴代</button>
+          </div>
+          <ol id="rank-list" class="rank-list"></ol>
+          <div class="name-edit">
+            <label for="name-input">名前</label>
+            <input id="name-input" maxlength="12" autocomplete="off" enterkeyhint="done" placeholder="名無しの検品係" />
+          </div>
+        </div>
+      </section>
+
+      <section id="share" class="screen" hidden>
+        <div class="sheet">
+          <div class="sheet-head">
+            <h2>結果を共有</h2>
+            <button class="close" data-close type="button" aria-label="閉じる">×</button>
+          </div>
+          <img id="share-img" alt="結果の画像" />
+          <p class="note">画像を長押しで保存できる</p>
+          <div class="row">
+            <a id="btn-x" class="primary" target="_blank" rel="noopener">Xに投稿</a>
+            <button id="btn-native-share" class="ghost" type="button" hidden>画像で共有</button>
+          </div>
+        </div>
+      </section>
+
+      <button id="mute" type="button" aria-label="音">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z" /><path class="wave" d="M16 8.5a5 5 0 010 7M18.5 6a8.5 8.5 0 010 12" fill="none" /><path class="x" d="M16 9l6 6M22 9l-6 6" fill="none" /></svg>
+      </button>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

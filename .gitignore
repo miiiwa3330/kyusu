@@ -1,0 +1,11 @@
+node_modules/
+dist/
+.wrangler/
+.dev.vars
+.env*
+!.dev.vars.example
+*.mov
+*.mp4
+.DS_Store
+tools/shots/out/
+worker-configuration.d.ts

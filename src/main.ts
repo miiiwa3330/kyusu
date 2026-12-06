@@ -1,0 +1,467 @@
+// 組み立て：タイトル → カウントダウン → 60 秒の検品 → 結果（ランキング・共有）
+import './styles.css';
+import { Sfx } from './audio/sfx';
+import { DEFAULT_NAME, jstDay, sanitizeName, type RankingPeriod } from './core/api';
+import { kyusuAt, type Kyusu } from './core/kyusu';
+import type { Action, RunState, StepResult } from './core/run';
+import { COMBO_STEPS, GRADE_BY_ID } from './core/rules';
+import { Session } from './game/session';
+import { fetchRanking, startRun, submitScore } from './lib/api';
+import { esc, yen } from './lib/format';
+import { storage } from './lib/storage';
+import { Bench } from './render/bench';
+import { Stage } from './render/stage';
+import { Hud } from './ui/hud';
+import { renderShareImage, xIntentUrl } from './ui/share';
+
+const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector<T>(sel)!;
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const vibrate = (p: number | number[]) => {
+  try {
+    navigator.vibrate?.(p);
+  } catch {
+    /* 振動できない端末 */
+  }
+};
+
+const app = $('#app');
+const stage = new Stage($('#stage'));
+const bench = new Bench(stage);
+const sfx = new Sfx();
+const hud = new Hud();
+
+sfx.setMuted(storage.muted);
+bench.onImpact = (e) => sfx.bounce(e.speed, e.size, e.x);
+
+type Mode = 'title' | 'countdown' | 'playing' | 'result';
+let mode: Mode = 'title';
+let session: Session | null = null;
+let ticket: { token: string; seed: string } | null = null;
+let lastRun: { state: RunState; actions: Action[]; snapshot: string | null; day: string } | null = null;
+let titleIndex = 0;
+
+const soundKind = (k: Kyusu): 'porcelain' | 'clay' => (k.kiln === 'arita' ? 'porcelain' : 'clay');
+const isRare = (k: Kyusu) => k.grade === 'meihin' || k.grade === 'kokuho';
+
+function show(id: string | null) {
+  for (const s of ['#title', '#result', '#ranking', '#share']) $(s).hidden = s !== id;
+}
+
+function setPlaying(on: boolean) {
+  $('#hud').hidden = !on && mode !== 'result';
+  $('#controls').hidden = !on;
+  app.classList.toggle('playing', on);
+}
+
+// ───── タイトル ─────
+function enterTitle() {
+  mode = 'title';
+  session?.abort();
+  session = null;
+  app.classList.remove('rush', 'playing');
+  $('#hud').hidden = true;
+  $('#controls').hidden = true;
+  $('#combo').hidden = true;
+  hud.clearBanner();
+  bench.reset();
+  stage.setViewShift(120);
+  presentTitleKyusu();
+  const best = storage.best;
+  $('#best').textContent = best > 0 ? `自己ベスト ${yen(best)}円` : '';
+  show('#title');
+}
+
+function presentTitleKyusu() {
+  // タイトルでは、良い品だけを順に見せる
+  let k: Kyusu;
+  do k = kyusuAt('title', titleIndex++);
+  while (k.grade === 'defect' || k.rush);
+  bench.present(k, 450, 'slide');
+}
+
+// ───── 遊ぶ ─────
+async function startGame() {
+  if (mode === 'countdown' || mode === 'playing') return;
+  sfx.unlock();
+  sfx.click();
+  mode = 'countdown';
+  show(null);
+  bench.reset();
+  hud.reset();
+  stage.setViewShift(40);
+  app.classList.remove('rush');
+  $('#hud').hidden = false;
+  $('#controls').hidden = false;
+  app.classList.add('playing');
+  $('#hint').style.opacity = storage.plays < 3 ? '1' : '0';
+
+  const ticketP = startRun();
+  for (const n of ['3', '2', '1']) {
+    hud.banner(n, '', 520);
+    sfx.tick(false);
+    await sleep(650);
+    if (mode !== 'countdown') return;
+  }
+  const t = await Promise.race([ticketP, sleep(1200).then(() => null)]);
+  if (mode !== 'countdown') return;
+  ticket = t;
+  const seed = t?.seed ?? `local-${Math.random().toString(16).slice(2, 10)}`;
+  hud.banner('はじめ！', '', 500);
+  sfx.bell(true);
+  mode = 'playing';
+  setPlaying(true);
+  session = new Session(seed, { present: onPresent, decided: onDecided, end: onEnd });
+  session.start();
+}
+
+function onPresent(k: Kyusu, enterMs: number, rushStart: boolean) {
+  bench.present(k, enterMs, k.rush ? 'drop' : 'slide');
+  setTimeout(() => sfx.land(k.cues.lidTilt !== 0), enterMs);
+  if (rushStart) {
+    sfx.rush();
+    hud.banner('B品の山！<small>ぜんぶ割っていい</small>', 'rush', 900);
+    app.classList.add('rush');
+    vibrate([20, 40, 20]);
+  } else if (!k.rush) app.classList.remove('rush');
+}
+
+function onDecided(r: StepResult) {
+  const k = r.kyusu;
+  const grade = GRADE_BY_ID[k.grade];
+  if (r.decision === 'smash') {
+    const rare = isRare(k);
+    const power = k.rush ? 1.15 : rare ? 1.7 : r.combo >= 10 ? 1.15 : 1;
+    bench.smash({
+      power,
+      fast: k.rush,
+      onHit: () => {
+        sfx.smash(soundKind(k), power);
+        stage.hitStop(rare ? 110 : k.rush ? 25 : 50);
+        stage.shake(rare ? 0.24 : 0.1 * power);
+        hud.flash(rare ? 0.8 : 0.32);
+        vibrate(rare ? [30, 40, 80] : 15);
+        if (r.outcome === 'smash-good') {
+          if (rare) {
+            stage.slowMo(0.25, 900);
+            hud.banner(`${grade.name}を割った…<small>銘「${esc(k.mei ?? '')}」 ${yen(k.value)}円</small>`, 'sad', 1700);
+            sfx.oops(true);
+          } else sfx.oops(false);
+        }
+      },
+    });
+  } else {
+    bench.ship();
+    sfx.ship(r.correct, r.combo);
+    if (r.outcome === 'ship-defect') {
+      sfx.claim();
+      hud.flash(0.35, '#ff5a3a');
+      stage.shake(0.05);
+      vibrate([40, 30, 40]);
+    } else if (isRare(k)) {
+      sfx.jackpot(k.grade === 'kokuho');
+      hud.banner(`${grade.name}！<small>銘「${esc(k.mei ?? '')}」 ${yen(k.value)}円</small>`, 'gold', 1700);
+      hud.flash(0.7, '#ffd27a');
+      vibrate([20, 30, 20, 30, 60]);
+    }
+  }
+  hud.addTag(r);
+  hud.setScore(session!.state.score, r.delta);
+  hud.setCombo(r.combo, r.mul);
+  const step = COMBO_STEPS.findIndex((s) => s.at === r.combo && s.at > 0);
+  if (r.correct && step > 0) {
+    sfx.comboUp(step);
+    if (!isRare(k)) hud.banner(`${r.combo}コンボ<small>売上 ×${r.mul}</small>`, '', 600);
+  }
+  if (session!.index >= 3) $('#hint').style.opacity = '0';
+}
+
+async function onEnd(state: RunState, actions: Action[]) {
+  mode = 'result';
+  app.classList.remove('rush');
+  $('#controls').hidden = true;
+  $('#combo').hidden = true;
+  hud.banner('そこまで！', '', 1100);
+  sfx.bell(false);
+  storage.plays = storage.plays + 1;
+  await sleep(1300);
+  const snapshot = (() => {
+    try {
+      return stage.snapshot();
+    } catch {
+      return null;
+    }
+  })();
+  lastRun = { state, actions, snapshot, day: jstDay(Date.now()) };
+  showResult(state);
+}
+
+// ───── 結果 ─────
+function showResult(s: RunState) {
+  app.classList.remove('playing');
+  $('#hud').hidden = true;
+  show('#result');
+  const accuracy = s.inspected ? Math.round((s.correct / s.inspected) * 100) : 0;
+  $('#r-inspected').textContent = String(s.inspected);
+  $('#r-accuracy').textContent = String(accuracy);
+  $('#r-combo').textContent = String(s.maxCombo);
+  $('#r-smashed').textContent = String(s.smashed);
+  $('#r-claims').textContent = String(s.claims);
+  const isBest = s.score > storage.best;
+  if (isBest) storage.best = s.score;
+  $('#r-newbest').hidden = !isBest || s.score <= 0;
+
+  // 売上を数え上げる
+  const el = $('#r-score');
+  const t0 = performance.now();
+  const dur = 900;
+  const tick = () => {
+    const k = Math.min(1, (performance.now() - t0) / dur);
+    el.textContent = yen(s.score * (1 - Math.pow(1 - k, 3)));
+    if (k < 1) {
+      sfx.count();
+      setTimeout(tick, 45);
+    }
+  };
+  tick();
+
+  const b = s.bestShipped;
+  $('#r-best').innerHTML = b
+    ? `<span class="h-title">いちばんの出荷</span><span class="h-value">${yen(b.value)}円</span><span class="${b.grade === 'meihin' || b.grade === 'kokuho' ? 'grade' : ''}">${GRADE_BY_ID[b.grade].name}</span> ${esc(b.mei ? `銘「${b.mei}」` : b.label)}`
+    : '';
+  const w = s.bestSmashed;
+  $('#r-wasted').innerHTML =
+    w && s.wastedValue > 0
+      ? `<span class="h-title">割ってしまった良品 ${s.wasted}個</span><span class="h-value">${yen(s.wastedValue)}円</span>いちばんは ${GRADE_BY_ID[w.grade].name}${esc(w.mei ? `「${w.mei}」` : '')}（${yen(w.value)}円）`
+      : '';
+  void submitFlow(s);
+}
+
+async function submitFlow(s: RunState) {
+  const box = $('#r-rank');
+  if (!ticket || !lastRun) {
+    box.innerHTML = 'オフラインで遊んだので、この回はランキングに載らない';
+    return;
+  }
+  if (s.score <= 0) {
+    box.innerHTML = '0円以下の回はランキングに載らない';
+    return;
+  }
+  if (storage.name) {
+    await submit(storage.name);
+    return;
+  }
+  box.innerHTML = `<form id="name-form"><input id="r-name" maxlength="12" placeholder="${DEFAULT_NAME}" autocomplete="off" enterkeyhint="send" /><button type="submit">載せる</button></form>`;
+  $('#name-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const name = sanitizeName($<HTMLInputElement>('#r-name').value);
+    storage.name = name;
+    void submit(name);
+  });
+}
+
+async function submit(name: string) {
+  const box = $('#r-rank');
+  const run = lastRun;
+  const tk = ticket;
+  if (!run || !tk) return;
+  box.innerHTML = 'ランキングに載せています…';
+  const res = await submitScore({ token: tk.token, name, actions: run.actions });
+  ticket = null;
+  if (res.accepted) {
+    box.innerHTML = `<span class="ranks">今日 <b>${res.rankToday}</b>位　歴代 <b>${res.rankAll}</b>位</span><span class="sub">${esc(name)} の名前で載せた（名前はランキングの画面で変えられる）</span>`;
+  } else {
+    box.innerHTML = `ランキングに載せられなかった<span class="sub">${esc(res.reason ?? '')}</span>`;
+  }
+}
+
+// ───── ランキング ─────
+let rankPeriod: RankingPeriod = 'today';
+async function openRanking(period: RankingPeriod = rankPeriod) {
+  rankPeriod = period;
+  sfx.click();
+  $('#ranking').hidden = false;
+  for (const b of document.querySelectorAll<HTMLButtonElement>('#ranking [data-period]')) {
+    b.setAttribute('aria-selected', String(b.dataset.period === period));
+  }
+  $<HTMLInputElement>('#name-input').value = storage.name ?? '';
+  const list = $('#rank-list');
+  list.innerHTML = '<li class="empty">読み込み中…</li>';
+  const res = await fetchRanking(period);
+  if (rankPeriod !== period) return;
+  if (!res) {
+    list.innerHTML = '<li class="empty">ランキングを読み込めなかった</li>';
+    return;
+  }
+  if (!res.entries.length) {
+    list.innerHTML = `<li class="empty">${period === 'today' ? '今日はまだ誰も載っていない' : 'まだ誰も載っていない'}</li>`;
+    return;
+  }
+  const me = storage.name;
+  list.innerHTML = res.entries
+    .map(
+      (e) =>
+        `<li class="${e.name === me ? 'me' : ''}"><span class="r">${e.rank}</span><span class="n">${esc(e.name)}</span><span class="s">${yen(e.score)}円</span><span class="d">${e.inspected}個・最大${e.maxCombo}コンボ${e.best ? `・${esc(e.best)}` : ''}</span></li>`,
+    )
+    .join('');
+}
+
+// ───── 共有 ─────
+let shareUrl: string | null = null;
+async function openShare() {
+  if (!lastRun) return;
+  sfx.click();
+  $('#share').hidden = false;
+  const img = $<HTMLImageElement>('#share-img');
+  img.removeAttribute('src');
+  const url = location.origin + '/';
+  $<HTMLAnchorElement>('#btn-x').href = xIntentUrl(lastRun.state, url);
+  const blob = await renderShareImage(lastRun.state, lastRun.snapshot, lastRun.day);
+  if (shareUrl) URL.revokeObjectURL(shareUrl);
+  shareUrl = URL.createObjectURL(blob);
+  img.src = shareUrl;
+  const file = new File([blob], 'kyusu-kantei.png', { type: 'image/png' });
+  const native = $<HTMLButtonElement>('#btn-native-share');
+  native.hidden = !(navigator.canShare && navigator.canShare({ files: [file] }));
+  native.onclick = () => {
+    void navigator.share({ files: [file], text: '#急須鑑定', url }).catch(() => undefined);
+  };
+}
+
+// ───── 入力 ─────
+function decide(d: 'smash' | 'ship') {
+  if (mode !== 'playing' || !session) return;
+  const btn = $(d === 'smash' ? '#btn-smash' : '#btn-ship');
+  btn.classList.add('pressed');
+  setTimeout(() => btn.classList.remove('pressed'), 90);
+  session.decide(d);
+}
+
+function tapKyusu() {
+  sfx.unlock();
+  let k: Kyusu | null = null;
+  if (mode === 'playing') k = session?.current ?? null;
+  else if (mode === 'title') k = bench.current?.kyusu ?? null;
+  if (!k || !bench.current) return;
+  sfx.tap(k.cues.dull, soundKind(k));
+  bench.tap();
+  hud.onomatopoeia(k.cues.dull);
+}
+
+for (const [sel, d] of [
+  ['#btn-smash', 'smash'],
+  ['#btn-ship', 'ship'],
+] as const) {
+  $(sel).addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    sfx.unlock();
+    decide(d);
+  });
+}
+
+// 画面：タップで叩く、横や縦に払うと判定（右・上 = 出荷、左・下 = 割る）
+{
+  let down: { x: number; y: number; t: number } | null = null;
+  const surface = $('#stage');
+  surface.addEventListener('pointerdown', (e) => {
+    down = { x: e.clientX, y: e.clientY, t: performance.now() };
+  });
+  surface.addEventListener('pointerup', (e) => {
+    if (!down) return;
+    const dx = e.clientX - down.x;
+    const dy = e.clientY - down.y;
+    down = null;
+    const dist = Math.hypot(dx, dy);
+    if (dist < 14) {
+      tapKyusu();
+      return;
+    }
+    if (dist < 50 || mode !== 'playing') return;
+    if (Math.abs(dx) > Math.abs(dy)) decide(dx > 0 ? 'ship' : 'smash');
+    else decide(dy < 0 ? 'ship' : 'smash');
+  });
+}
+
+window.addEventListener('keydown', (e) => {
+  if (e.repeat || (e.target as HTMLElement).tagName === 'INPUT') return;
+  if (['ArrowLeft', 'KeyA', 'KeyJ'].includes(e.code)) decide('smash');
+  else if (['ArrowRight', 'KeyD', 'KeyL'].includes(e.code)) decide('ship');
+  else if (e.code === 'Space') {
+    e.preventDefault();
+    tapKyusu();
+  } else if (e.code === 'Enter' && (mode === 'title' || (mode === 'result' && $('#ranking').hidden && $('#share').hidden))) {
+    void startGame();
+  }
+});
+
+$('#btn-start').addEventListener('click', () => void startGame());
+$('#btn-retry').addEventListener('click', () => void startGame());
+$('#btn-home').addEventListener('click', () => {
+  sfx.click();
+  enterTitle();
+});
+$('#btn-ranking').addEventListener('click', () => {
+  sfx.unlock();
+  void openRanking('today');
+});
+$('#btn-result-ranking').addEventListener('click', () => void openRanking('today'));
+$('#btn-share').addEventListener('click', () => void openShare());
+for (const b of document.querySelectorAll<HTMLButtonElement>('#ranking [data-period]')) {
+  b.addEventListener('click', () => void openRanking(b.dataset.period as RankingPeriod));
+}
+for (const b of document.querySelectorAll<HTMLButtonElement>('[data-close]')) {
+  b.addEventListener('click', () => {
+    sfx.click();
+    b.closest<HTMLElement>('.screen')!.hidden = true;
+  });
+}
+$<HTMLInputElement>('#name-input').addEventListener('change', (e) => {
+  const v = (e.target as HTMLInputElement).value;
+  const name = sanitizeName(v);
+  storage.name = name;
+  (e.target as HTMLInputElement).value = name;
+});
+
+const muteBtn = $('#mute');
+const syncMute = () => muteBtn.classList.toggle('off', sfx.isMuted);
+muteBtn.addEventListener('click', () => {
+  sfx.unlock();
+  sfx.setMuted(!sfx.isMuted);
+  storage.muted = sfx.isMuted;
+  syncMute();
+  sfx.click();
+});
+syncMute();
+
+// ───── 毎フレーム ─────
+let lastFrame = performance.now();
+stage.onUpdate(() => {
+  const now = performance.now();
+  const dt = (now - lastFrame) / 1000;
+  lastFrame = now;
+  hud.update(dt);
+  if (mode === 'playing' && session) {
+    session.update();
+    const remaining = session.remainingMs;
+    if (hud.setTime(remaining) && remaining > 0 && remaining <= 5000) sfx.tick(remaining <= 1000);
+  }
+});
+
+// タイトルの急須は、ときどき入れ替える
+let holdTitle = false;
+setInterval(() => {
+  if (mode !== 'title' || !$('#ranking').hidden || holdTitle) return;
+  bench.ship();
+  setTimeout(() => mode === 'title' && presentTitleKyusu(), 260);
+}, 4200);
+
+enterTitle();
+
+// 開発の確かめ用（tools/shots が時間を止めて撮るため）。本番のビルドには入らない
+if (import.meta.env.DEV) (window as unknown as { __kyusu: unknown }).__kyusu = {
+    stage,
+    bench,
+    hud,
+    sfx,
+    kyusuAt,
+    holdTitle: () => (holdTitle = true),
+  };

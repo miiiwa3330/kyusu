@@ -1,0 +1,184 @@
+import { describe, expect, it } from 'vitest';
+import { createRng, hashString } from './rng';
+import { isRush, kyusuAt, kyusuLabel } from './kyusu';
+import { applyDecision, newRunState, replayRun, validateActions, type Action, type Decision } from './run';
+import { CLAIM_PENALTY, ENTER_MS, GRADES, ROUND_MS, SMASH_REWARD, WASTE_PENALTY, comboMultiplier } from './rules';
+import type { Kyusu } from './kyusu';
+
+describe('rng', () => {
+  it('同じ種なら同じ列になる', () => {
+    const a = createRng('abc');
+    const b = createRng('abc');
+    for (let i = 0; i < 100; i++) expect(a.next()).toBe(b.next());
+  });
+  it('違う種なら違う列になる', () => {
+    expect(createRng('abc').next()).not.toBe(createRng('abd').next());
+    expect(hashString('a')).not.toBe(hashString('b'));
+  });
+  it('0 以上 1 未満', () => {
+    const r = createRng(1);
+    for (let i = 0; i < 10000; i++) {
+      const v = r.next();
+      expect(v).toBeGreaterThanOrEqual(0);
+      expect(v).toBeLessThan(1);
+    }
+  });
+});
+
+describe('急須の生成', () => {
+  it('種と順番だけで決まる', () => {
+    expect(kyusuAt('seed1', 5)).toEqual(kyusuAt('seed1', 5));
+    expect(kyusuAt('seed1', 5)).not.toEqual(kyusuAt('seed1', 6));
+  });
+
+  it('等級の出方が重みに近い（20 万個）', () => {
+    const counts: Record<string, number> = {};
+    let n = 0;
+    for (let s = 0; s < 400; s++) {
+      for (let i = 0; i < 500; i++) {
+        const k = kyusuAt(`s${s}`, i);
+        if (k.rush) continue;
+        counts[k.grade] = (counts[k.grade] ?? 0) + 1;
+        n++;
+      }
+    }
+    for (const g of GRADES) {
+      const p = (counts[g.id] ?? 0) / n;
+      expect(Math.abs(p - g.weight / 100)).toBeLessThan(Math.max(0.004, (g.weight / 100) * 0.15));
+    }
+  });
+
+  it('不良品だけが不良を持ち、鑑定額は 0', () => {
+    for (let i = 0; i < 2000; i++) {
+      const k = kyusuAt('x', i);
+      if (k.grade === 'defect') {
+        expect(k.defect).not.toBeNull();
+        expect(k.value).toBe(0);
+      } else {
+        expect(k.defect).toBeNull();
+        expect(k.value).toBeGreaterThan(0);
+      }
+    }
+  });
+
+  it('割り放題は最初の 10〜14 個のあとに始まり、すべて不良品で手がかりが見える', () => {
+    let firstRush = -1;
+    for (let i = 0; i < 200; i++) {
+      if (isRush('r', i)) {
+        if (firstRush < 0) firstRush = i;
+        const k = kyusuAt('r', i);
+        expect(k.grade).toBe('defect');
+        expect(k.cues.crack || k.cues.lidTilt !== 0 || k.cues.warp > 0 || k.cues.chip).toBe(true);
+      }
+    }
+    expect(firstRush).toBeGreaterThanOrEqual(10);
+    expect(firstRush).toBeLessThanOrEqual(14);
+  });
+
+  it('札の呼び名', () => {
+    expect(kyusuLabel(kyusuAt('x', 0))).toMatch(/急須$/);
+  });
+});
+
+const fakeKyusu = (over: Partial<Kyusu>): Kyusu => ({ ...kyusuAt('fake', 0), rush: false, ...over });
+
+describe('点数', () => {
+  it('不良品を割ると割り賞、良い品を出荷すると鑑定額', () => {
+    const s = newRunState();
+    const r1 = applyDecision(s, fakeKyusu({ grade: 'defect', value: 0, defect: 'hibi' }), 'smash');
+    expect(r1.delta).toBe(SMASH_REWARD);
+    const r2 = applyDecision(s, fakeKyusu({ grade: 'ryo', value: 8000, defect: null }), 'ship');
+    expect(r2.delta).toBe(8000);
+    expect(s.score).toBe(SMASH_REWARD + 8000);
+    expect(s.combo).toBe(2);
+  });
+
+  it('不良品を出荷するとクレームでコンボが切れる', () => {
+    const s = newRunState();
+    applyDecision(s, fakeKyusu({ grade: 'defect', value: 0, defect: 'hibi' }), 'smash');
+    const r = applyDecision(s, fakeKyusu({ grade: 'defect', value: 0, defect: 'hibi' }), 'ship');
+    expect(r.delta).toBe(-CLAIM_PENALTY);
+    expect(s.combo).toBe(0);
+    expect(s.claims).toBe(1);
+  });
+
+  it('良い品を割ると「もったいない」で引かれ、割った額に入る', () => {
+    const s = newRunState();
+    const r = applyDecision(s, fakeKyusu({ grade: 'meihin', value: 200000, defect: null, mei: '月影' }), 'smash');
+    expect(r.delta).toBe(-WASTE_PENALTY);
+    expect(s.wastedValue).toBe(200000);
+    expect(s.bestSmashed?.mei).toBe('月影');
+  });
+
+  it('コンボの倍率', () => {
+    expect(comboMultiplier(0)).toBe(1);
+    expect(comboMultiplier(4)).toBe(1);
+    expect(comboMultiplier(5)).toBe(1.5);
+    expect(comboMultiplier(10)).toBe(2);
+    expect(comboMultiplier(25)).toBe(3);
+  });
+
+  it('検算はその場の計算と同じになる', () => {
+    const seed = 'replay';
+    const s = newRunState();
+    const actions: Action[] = [];
+    for (let i = 0; i < 40; i++) {
+      const k = kyusuAt(seed, i);
+      const d: Decision = (k.cues.dull || k.cues.crack) ? 'smash' : 'ship';
+      applyDecision(s, k, d);
+      actions.push({ d: d === 'smash' ? 0 : 1, t: i * 300 });
+    }
+    expect(replayRun(seed, actions)).toEqual(s);
+  });
+});
+
+describe('記録の確かめ', () => {
+  const ok: Action[] = [
+    { d: 0, t: 500 },
+    { d: 1, t: 900 },
+  ];
+  it('ふつうの記録は通す', () => {
+    expect(validateActions('v', ok, { elapsedMs: 61_000 })).toBeNull();
+  });
+  it('形がおかしい・時間の外・速すぎる・早く届いたものは止める', () => {
+    expect(validateActions('v', 'x')).not.toBeNull();
+    expect(validateActions('v', [{ d: 2, t: 0 }])).not.toBeNull();
+    expect(validateActions('v', [{ d: 0, t: ROUND_MS + 5000 }])).not.toBeNull();
+    expect(validateActions('v', [{ d: 0, t: 1000 }, { d: 0, t: 1000 + ENTER_MS * 0.5 }])).not.toBeNull();
+    expect(validateActions('v', [{ d: 0, t: 10 }, { d: 0, t: 50_000 }], { elapsedMs: 20_000 })).not.toBeNull();
+  });
+});
+
+describe('釣り合い（手がかりを見る価値があるか）', () => {
+  // 作戦ごとに、60 秒で判定できる数（速さ）も変えて平均点を比べる。
+  // 連打（見ない）は 1 個 0.25 秒＝約 220 個、音だけで決める（叩いて即判定）は約 0.6 秒＝100 個、
+  // 見た目と音を読むのは約 1.3 秒＝45 個として計算する（実際の速さは人による。目安）
+  const play = (strategy: (k: Kyusu) => Decision, count: number) => {
+    let total = 0;
+    const runs = 300;
+    for (let s = 0; s < runs; s++) {
+      const st = newRunState();
+      for (let i = 0; i < count; i++) {
+        const k = kyusuAt(`bal${s}`, i);
+        applyDecision(st, k, strategy(k));
+      }
+      total += st.score;
+    }
+    return Math.round(total / runs);
+  };
+  const looksBad = (k: Kyusu) => k.cues.crack || k.cues.lidTilt !== 0 || k.cues.warp > 0 || k.cues.chip;
+  const smashSpam = play(() => 'smash', 220);
+  const shipSpam = play(() => 'ship', 220);
+  const soundOnly = play((k) => (k.rush || k.cues.dull ? 'smash' : 'ship'), 100);
+  const readCues = play((k) => (k.rush || k.cues.dull || looksBad(k) ? 'smash' : 'ship'), 45);
+  const perfect = play((k) => (k.grade === 'defect' ? 'smash' : 'ship'), 45);
+
+  it('見ずに連打してもほとんど稼げず、手がかりを読むほど稼げる', () => {
+    console.info('平均点', { smashSpam, shipSpam, soundOnly, readCues, perfect });
+    // 割る連打は B品の山（割り放題）の分だけ少し残る。読む遊び方の 1/5 未満ならよい
+    expect(smashSpam).toBeLessThan(readCues / 5);
+    expect(shipSpam).toBeLessThan(0);
+    expect(readCues).toBeGreaterThan(100_000);
+    expect(perfect).toBeGreaterThan(readCues);
+  });
+});

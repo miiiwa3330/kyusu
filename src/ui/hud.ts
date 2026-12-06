@@ -1,0 +1,156 @@
+// 遊んでいる間の表示：売上・残り時間・コンボ・鑑定札・中央の大きな文字・叩いた音の文字・光
+import { kyusuLabel } from '../core/kyusu';
+import type { StepResult } from '../core/run';
+import { DEFECTS, GRADE_BY_ID, ROUND_MS } from '../core/rules';
+import { esc, signedYen, yen } from '../lib/format';
+
+const $ = <T extends HTMLElement>(sel: string) => document.querySelector<T>(sel)!;
+
+const defectName = (id: string | null) => DEFECTS.find((d) => d.id === id)?.name ?? '不良';
+
+export class Hud {
+  private scoreEl = $('#score');
+  private moneyEl = $('.hud-money');
+  private timeEl = $('#time');
+  private timeWrap = $('.hud-time');
+  private bar = $<HTMLElement>('#timebar i');
+  private comboEl = $('#combo');
+  private tags = $('#tags');
+  private bannerEl = $('#banner');
+  private bubble = $('#bubble');
+  private flashEl = $('#flash');
+  private shown = 0;
+  private target = 0;
+  private lastSec = -1;
+
+  reset() {
+    this.shown = 0;
+    this.target = 0;
+    this.scoreEl.textContent = '0';
+    this.tags.innerHTML = '';
+    this.bannerEl.innerHTML = '';
+    this.setCombo(0, 1);
+    this.setTime(ROUND_MS);
+    this.lastSec = -1;
+  }
+
+  setScore(score: number, delta: number) {
+    this.target = score;
+    this.moneyEl.classList.remove('bump', 'minus');
+    void this.moneyEl.offsetWidth;
+    if (delta > 0) this.moneyEl.classList.add('bump');
+    if (delta < 0) this.moneyEl.classList.add('minus');
+  }
+
+  /** 毎フレーム：数字を目標へ近づける */
+  update(dt: number) {
+    if (this.shown !== this.target) {
+      const diff = this.target - this.shown;
+      const step = Math.sign(diff) * Math.max(1, Math.abs(diff) * Math.min(1, dt * 14));
+      this.shown = Math.abs(step) >= Math.abs(diff) ? this.target : this.shown + step;
+      this.scoreEl.textContent = yen(this.shown);
+    }
+  }
+
+  /** 秒が変わったら true（時計の音のため） */
+  setTime(remainingMs: number): boolean {
+    const sec = Math.ceil(remainingMs / 1000);
+    this.bar.style.transform = `scaleX(${remainingMs / ROUND_MS})`;
+    if (sec === this.lastSec) return false;
+    this.lastSec = sec;
+    this.timeEl.textContent = String(sec);
+    this.timeWrap.classList.toggle('hurry', sec <= 10);
+    return true;
+  }
+
+  setCombo(combo: number, mul: number) {
+    const el = this.comboEl;
+    el.hidden = combo < 2;
+    el.querySelector('b')!.textContent = String(combo);
+    el.querySelector('em')!.textContent = `×${mul}`;
+    el.classList.toggle('hot', mul > 1);
+    el.classList.remove('pop');
+    void el.offsetWidth;
+    el.classList.add('pop');
+  }
+
+  /** 鑑定札を出す */
+  addTag(r: StepResult) {
+    const k = r.kyusu;
+    const grade = GRADE_BY_ID[k.grade];
+    const name = k.mei ? `銘「${k.mei}」 ${kyusuLabel(k)}` : kyusuLabel(k);
+    const rare = k.grade === 'ippin' || k.grade === 'meihin' || k.grade === 'kokuho';
+    let cls: string;
+    let stamp: string;
+    let amount: string;
+    let label: string;
+    const mul = r.mul > 1 ? `<small>×${r.mul}</small>` : '';
+    switch (r.outcome) {
+      case 'smash-defect':
+        cls = 'defect';
+        stamp = k.rush ? 'B品' : '不良';
+        amount = `<small>割り賞${r.mul > 1 ? ` ×${r.mul}` : ''}</small>${signedYen(r.delta)}`;
+        label = k.rush ? 'まとめて叩き割る' : `${defectName(k.defect)}があった`;
+        break;
+      case 'ship-good':
+        cls = rare ? 'rare' : 'good';
+        stamp = grade.name;
+        amount = `${mul}${signedYen(r.delta)}`;
+        label = name;
+        break;
+      case 'ship-defect':
+        cls = 'bad';
+        stamp = 'クレーム';
+        amount = signedYen(r.delta);
+        label = `${defectName(k.defect)}を出荷した`;
+        break;
+      default:
+        cls = rare ? 'rare wasted' : 'wasted';
+        stamp = grade.name;
+        amount = `<small>もったいない</small>${signedYen(r.delta)}`;
+        label = `${yen(k.value)}円の${name}を割った`;
+    }
+    const el = document.createElement('div');
+    el.className = `tag ${cls}`;
+    el.innerHTML = `<span class="stamp">${esc(stamp)}</span><span class="amount">${amount}</span><span class="label">${esc(label)}</span>`;
+    this.tags.prepend(el);
+    // 3 枚より多くは出さない
+    while (this.tags.children.length > 3) this.tags.lastElementChild!.remove();
+    const life = rare || r.outcome === 'ship-defect' ? 2200 : 1300;
+    setTimeout(() => el.classList.add('out'), life);
+    setTimeout(() => el.remove(), life + 320);
+  }
+
+  /** 中央の大きな文字。ms 後に消える（0 なら消さない） */
+  banner(html: string, cls = '', ms = 900) {
+    const el = document.createElement('div');
+    el.className = `banner ${cls}`;
+    el.innerHTML = html;
+    this.bannerEl.innerHTML = '';
+    this.bannerEl.appendChild(el);
+    if (ms > 0) {
+      setTimeout(() => el.classList.add('out'), ms);
+      setTimeout(() => el.remove(), ms + 260);
+    }
+  }
+
+  clearBanner() {
+    this.bannerEl.innerHTML = '';
+  }
+
+  /** 叩いた音の文字 */
+  onomatopoeia(dull: boolean) {
+    const el = document.createElement('div');
+    el.className = `onomato ${dull ? 'dull' : 'clear'}`;
+    el.textContent = dull ? 'コツッ' : 'キーン';
+    el.style.left = `${(Math.random() - 0.5) * 60}px`;
+    this.bubble.appendChild(el);
+    setTimeout(() => el.remove(), 820);
+  }
+
+  flash(strength: number, color = '#fff6e8') {
+    const f = this.flashEl;
+    f.style.background = color;
+    f.animate([{ opacity: strength }, { opacity: 0 }], { duration: 220 + strength * 200, easing: 'ease-out' });
+  }
+}
