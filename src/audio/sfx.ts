@@ -1,7 +1,11 @@
-// 効果音はすべて Web Audio で合成する（録音素材を使わない。docs/design/README.md「音」）
+// 効果音。割れる音だけは陶器の録音（CC0。docs/tech/credits.md）を使い、ほかは Web Audio で合成する
+// （2026-12-07 オーナー決定。合成だとガラスのような音になったため。docs/design/README.md「音」）
 // 揺らぎ（毎回少し違う音）には Math.random を使う。遊びの結果には関わらない
 
 type Kind = 'porcelain' | 'clay';
+
+/** 割れる音の録音（public/sfx/）。陶器の器が硬い床で割れる音を 1 回分ずつ切り出したもの */
+const SMASH_FILES = [1, 2, 3, 4, 5].map((n) => `/sfx/smash-${n}.mp3`);
 
 export class Sfx {
   private ctx: AudioContext | null = null;
@@ -14,6 +18,41 @@ export class Sfx {
   private pourGain: GainNode | null = null;
   private pourFilter: BiquadFilterNode | null = null;
   private lastGurgle = 0;
+  /** 録音のデータ（読み込みはすぐ始め、音にするのは最初のタップのあと） */
+  private smashData: Promise<ArrayBuffer[]> | null = null;
+  private smashBuffers: AudioBuffer[] = [];
+  private lastSmash = -1;
+
+  /** 録音を先に読み込んでおく（音を鳴らせるようになる前でもよい） */
+  preload() {
+    if (this.smashData) return;
+    this.smashData = Promise.all(
+      SMASH_FILES.map((f) =>
+        fetch(f)
+          .then((r) => (r.ok ? r.arrayBuffer() : new ArrayBuffer(0)))
+          .catch(() => new ArrayBuffer(0)),
+      ),
+    );
+  }
+
+  private decodeSamples() {
+    const ctx = this.ctx;
+    if (!ctx || this.smashBuffers.length) return;
+    this.preload();
+    void this.smashData!.then(async (bufs) => {
+      const out: AudioBuffer[] = [];
+      for (const b of bufs) {
+        if (!b.byteLength) continue;
+        try {
+          // Safari の古い版は Promise を返さないので、受け取り口でも受ける
+          out.push(await new Promise<AudioBuffer>((res, rej) => void ctx.decodeAudioData(b.slice(0), res, rej)?.catch?.(rej)));
+        } catch {
+          /* 読めない録音は使わない（合成の音で代わりに鳴らす） */
+        }
+      }
+      this.smashBuffers = out;
+    });
+  }
 
   /** 最初のタップで呼ぶ（ブラウザは操作なしに音を鳴らせない） */
   unlock() {
@@ -41,6 +80,7 @@ export class Sfx {
       this.noise = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
       const d = this.noise.getChannelData(0);
       for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+      this.decodeSamples();
     }
     if (this.ctx.state === 'suspended') void this.ctx.resume();
   }
@@ -147,33 +187,62 @@ export class Sfx {
     }
   }
 
-  /** 割れる。power は勢い（ラッシュ・名品で大きく） */
+  /** 録音を 1 つ鳴らす。同じものが続かないように選ぶ */
+  private sample(at: number, rate: number, gain: number, pan: number): boolean {
+    const n = this.smashBuffers.length;
+    if (!n) return false;
+    let i = Math.floor(Math.random() * n);
+    if (n > 1 && i === this.lastSmash) i = (i + 1) % n;
+    this.lastSmash = i;
+    const ctx = this.ctx!;
+    const src = ctx.createBufferSource();
+    src.buffer = this.smashBuffers[i]!;
+    src.playbackRate.value = rate;
+    const g = ctx.createGain();
+    g.gain.value = gain;
+    src.connect(g).connect(this.out(pan, 0.7));
+    src.start(at);
+    return true;
+  }
+
+  /**
+   * 割れる。power は勢い（ラッシュ・名品で大きく）。
+   * 陶器の録音を芯にして、壁に当たった「ドンッ」という低い重さを合成で足す。
+   * 録音がまだ読めていないときは、低めの合成の音だけで鳴らす（高い「チン」を重ねるとガラスに聞こえる）
+   */
   smash(kind: Kind, power = 1) {
     if (!this.ready) return;
     const ctx = this.ctx!;
     const t = ctx.currentTime + 0.002;
-    const pitch = (kind === 'porcelain' ? 1.25 : 1) * (0.88 + Math.random() * 0.24);
-    const center = this.out(0, 1);
-    // 芯：割れた瞬間の「パキッ」
-    this.hiss(t, 0.018, 1.0, 'highpass', 2600, 0.6, center);
-    this.hiss(t, 0.05, 0.8, 'bandpass', 4200 * pitch, 1.2, center);
-    // 胴の「ガシャ」の低い成分
-    this.tone(t, 190, 0.7 * power, 0.14, center, 'sine', 60);
-    this.hiss(t, 0.22, 0.6, 'bandpass', 1500 * pitch, 0.7, center, 0.003);
-    this.hiss(t + 0.01, 0.35, 0.3, 'highpass', 5000, 0.5, center, 0.01);
-    // 陶器の鳴り：最初に密に、そのあとまばらに
-    const n = Math.round((14 + Math.random() * 8) * Math.min(1.6, power));
-    for (let i = 0; i < n; i++) {
-      const early = i < n * 0.65;
-      const dt = early ? Math.random() * 0.06 : 0.06 + Math.pow(Math.random(), 1.6) * 0.35;
-      const f = (1700 + Math.random() * 3600) * pitch;
-      this.tink(t + dt, f, (early ? 0.14 : 0.08) * (0.5 + Math.random()), 0.05 + Math.random() * 0.18, (Math.random() - 0.5) * 1.4);
+    const center = this.out(0, 0.6);
+    // 磁器は少し高く硬く、土ものは低く
+    const rate = (kind === 'porcelain' ? 1.08 : 0.9) * (0.94 + Math.random() * 0.12);
+    const played = this.sample(t, rate, Math.min(1.25, 0.8 + power * 0.25), (Math.random() - 0.5) * 0.3);
+    if (played && power > 1.3) {
+      // 大物：もう 1 つ、少し遅らせて低く重ねる（破片が多く散る音）
+      this.sample(t + 0.035, rate * 0.86, 0.6, (Math.random() - 0.5) * 0.8);
+    }
+    // 壁に当たった重さ
+    this.tone(t, 150, 0.55 * Math.min(1.5, power), 0.16, center, 'sine', 48);
+    this.hiss(t, 0.09, 0.45, 'lowpass', 900, 0.8, center);
+    if (!played) {
+      // 録音の代わり：乾いた「ガシャ」（高い倍音は短く切る）
+      this.hiss(t, 0.02, 0.8, 'highpass', 2200, 0.6, center);
+      this.hiss(t, 0.28, 0.7, 'bandpass', 1300 * rate, 0.6, center, 0.003);
+      for (let i = 0; i < 10; i++) this.clack(t + Math.random() * 0.25, 0.08 + Math.random() * 0.06, (Math.random() - 0.5) * 1.2);
     }
     if (power > 1.3) {
-      // 大物：重い響きを足す
       this.tone(t, 70, 0.6, 0.6, center, 'sine', 40);
       this.hiss(t, 0.9, 0.25, 'lowpass', 600, 0.5, center, 0.01);
     }
+  }
+
+  /** 陶器の破片が当たる「カチャ」：短い雑音と、すぐ消える低めの鳴り（長く響かせるとガラスになる） */
+  private clack(at: number, gain: number, pan: number, size = 0.5) {
+    const dest = this.out(pan, 0.4);
+    const f = (2600 - size * 1500) * (0.8 + Math.random() * 0.4);
+    this.hiss(at, 0.03, gain * 1.2, 'bandpass', f, 1.6, dest);
+    this.tone(at, f * 0.55, gain * 0.5, 0.025, dest, 'triangle');
   }
 
   /** 破片が床に当たる（物理から呼ぶ） */
@@ -182,9 +251,8 @@ export class Sfx {
     const now = this.ctx!.currentTime;
     if (now - this.lastBounce < 0.018) return;
     this.lastBounce = now;
-    const g = Math.min(0.12, 0.02 + speed * 0.012) * (0.6 + Math.min(1, size * 6) * 0.4);
-    const f = (5200 - Math.min(1, size * 5) * 2800) * (0.85 + Math.random() * 0.3);
-    this.tink(now, f, g, 0.04 + Math.random() * 0.08, x * 0.4);
+    const g = Math.min(0.14, 0.025 + speed * 0.014) * (0.6 + Math.min(1, size * 6) * 0.4);
+    this.clack(now, g, x * 0.4, Math.min(1, size * 5));
   }
 
   /** 出荷：シュッと滑って、ポンと判 */
@@ -230,19 +298,145 @@ export class Sfx {
     [1, 1.25, 1.5, 2].forEach((m, i) => this.tone(t + i * 0.05, base * m, 0.12, 0.3, dest, 'triangle'));
   }
 
-  /** 名品・国宝級を出荷：大当たり */
-  jackpot(kokuho: boolean) {
+  /**
+   * 鑑定札の色が一段上がる「キュイン」。step（1〜）が上がるほど高く、明るく重ねる
+   */
+  upgrade(step: number) {
     if (!this.ready) return;
-    const t = this.ctx!.currentTime + 0.05;
+    const t = this.ctx!.currentTime + 0.005;
+    const dest = this.out(0, 0.7);
+    const f = 520 * Math.pow(2, (step * 3) / 12);
+    this.tone(t, f, 0.16, 0.16, dest, 'triangle', f * 2);
+    this.tone(t + 0.03, f * 1.5, 0.08, 0.22, dest, 'sine', f * 3);
+    if (step >= 3) this.tone(t + 0.06, f * 2, 0.06, 0.3, dest, 'sine');
+  }
+
+  /** 上がりかけて上がらない（はずれの予告）：上がってから、すっと下がる */
+  fake() {
+    if (!this.ready) return;
+    const t = this.ctx!.currentTime + 0.005;
+    const dest = this.out(0, 0.5);
+    this.tone(t, 900, 0.1, 0.12, dest, 'triangle', 1500);
+    this.tone(t + 0.13, 1400, 0.09, 0.28, dest, 'triangle', 420);
+  }
+
+  /** 大当たりの演出の始まり：画面が暗くなる「ドンッ」 */
+  blackout() {
+    if (!this.ready) return;
+    const t = this.ctx!.currentTime + 0.005;
     const dest = this.out(0, 1);
-    const chord = kokuho ? [523, 659, 784, 1047, 1319, 1568] : [587, 740, 880, 1175];
-    chord.forEach((f, i) => {
-      this.tone(t + i * 0.07, f, 0.14, 1.4, dest, 'triangle');
-      this.tone(t + i * 0.07, f * 2, 0.05, 1, dest);
-    });
-    for (let i = 0; i < (kokuho ? 30 : 16); i++) {
-      this.tink(t + 0.3 + i * 0.045, 3000 + Math.random() * 3000, 0.05, 0.3, (Math.random() - 0.5) * 1.6);
+    this.tone(t, 110, 0.9, 0.7, dest, 'sine', 38);
+    this.hiss(t, 0.5, 0.35, 'lowpass', 400, 0.7, dest);
+    this.tone(t, 55, 0.5, 1.1, dest, 'sine', 30);
+  }
+
+  /** 溜め：心臓の音のような低い 2 拍 */
+  heartbeat() {
+    if (!this.ready) return;
+    const t = this.ctx!.currentTime + 0.005;
+    const dest = this.out(0, 0.3);
+    this.tone(t, 70, 0.7, 0.18, dest, 'sine', 45);
+    this.tone(t + 0.2, 62, 0.55, 0.22, dest, 'sine', 40);
+  }
+
+  /** 溜め：上がり続けるうなり（ms の間） */
+  charge(ms: number) {
+    if (!this.ready) return;
+    const ctx = this.ctx!;
+    const t = ctx.currentTime + 0.005;
+    const d = ms / 1000;
+    const dest = this.out(0, 0.6);
+    for (const [m, type] of [[1, 'sawtooth'], [1.5, 'triangle']] as const) {
+      const o = ctx.createOscillator();
+      o.type = type;
+      o.frequency.setValueAtTime(110 * m, t);
+      o.frequency.exponentialRampToValueAtTime(880 * m, t + d);
+      const f = ctx.createBiquadFilter();
+      f.type = 'lowpass';
+      f.frequency.setValueAtTime(400, t);
+      f.frequency.exponentialRampToValueAtTime(4000, t + d);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.12, t + d * 0.9);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + d + 0.05);
+      o.connect(f).connect(g).connect(dest);
+      o.start(t);
+      o.stop(t + d + 0.1);
     }
+  }
+
+  /** 金のしたたり（数え上げる額と、飛んでいく小判） */
+  coin() {
+    if (!this.ready) return;
+    const t = this.ctx!.currentTime;
+    const f = 2400 + Math.random() * 900;
+    const dest = this.out((Math.random() - 0.5) * 0.6, 0.4);
+    this.tone(t, f, 0.05, 0.08, dest, 'square');
+    this.tone(t, f * 1.5, 0.03, 0.12, dest, 'sine');
+  }
+
+  /**
+   * 大当たりのファンファーレ。rank は等級の高さ（逸品 4・名品 5・絶品 6・国宝級 7・幻 8）。
+   * 高いほど和音が厚く、長く、きらめきが多い。幻は鐘と、低い響きの上に重ねる
+   */
+  jackpot(rank: number) {
+    if (!this.ready) return;
+    const ctx = this.ctx!;
+    const t = ctx.currentTime + 0.03;
+    const dest = this.out(0, 1);
+    const big = rank >= 6;
+    // 金管のような和音（のこぎり波を低域だけ通す）
+    const brass = (at: number, f: number, dur: number, gain: number) => {
+      const o = ctx.createOscillator();
+      o.type = 'sawtooth';
+      o.frequency.value = f;
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(600, at);
+      lp.frequency.linearRampToValueAtTime(2600, at + 0.08);
+      lp.frequency.exponentialRampToValueAtTime(900, at + dur);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0, at);
+      g.gain.linearRampToValueAtTime(gain, at + 0.03);
+      g.gain.setValueAtTime(gain, at + dur * 0.6);
+      g.gain.exponentialRampToValueAtTime(0.0001, at + dur);
+      o.connect(lp).connect(g).connect(dest);
+      o.start(at);
+      o.stop(at + dur + 0.05);
+    };
+    if (rank <= 5) {
+      const chord = rank <= 4 ? [587, 740, 880] : [587, 740, 880, 1175];
+      chord.forEach((f, i) => {
+        this.tone(t + i * 0.06, f, 0.13, 1.1, dest, 'triangle');
+        this.tone(t + i * 0.06, f * 2, 0.04, 0.8, dest);
+      });
+      for (let i = 0; i < (rank <= 4 ? 8 : 16); i++) this.tink(t + 0.25 + i * 0.05, 3000 + Math.random() * 3000, 0.045, 0.3, (Math.random() - 0.5) * 1.6);
+      return;
+    }
+    if (rank >= 8) {
+      // 幻：大きな鐘
+      this.tone(t, 196, 0.5, 4, dest);
+      this.tone(t, 196 * 2.76, 0.18, 2.6, dest);
+      this.tone(t, 196 * 5.4, 0.08, 1.6, dest);
+      this.tone(t, 98, 0.4, 4.5, dest);
+    }
+    // ジャジャーン → 上がる 3 連 → 長い和音
+    const root = rank >= 8 ? 392 : rank >= 7 ? 349 : 330;
+    const triad = [1, 1.26, 1.5, 2];
+    triad.forEach((m) => brass(t, root * m, 0.32, 0.07));
+    [0.36, 0.48, 0.6].forEach((d, i) => triad.forEach((m) => brass(t + d, root * m * Math.pow(1.122, i + 1), 0.1, 0.05)));
+    triad.forEach((m) => brass(t + 0.74, root * 2 * m, big ? 2.2 : 1.4, 0.06));
+    for (let i = 0; i < (rank >= 8 ? 48 : rank >= 7 ? 34 : 22); i++) {
+      this.tink(t + 0.74 + i * 0.045, 2800 + Math.random() * 3500, 0.04, 0.35, (Math.random() - 0.5) * 1.8);
+    }
+  }
+
+  /** 売上 ×3（フィーバー）に入った */
+  fever() {
+    if (!this.ready) return;
+    const t = this.ctx!.currentTime + 0.02;
+    const dest = this.out(0, 0.8);
+    [523, 659, 784, 1047, 1319, 1568].forEach((f, i) => this.tone(t + i * 0.045, f, 0.1, 0.35, dest, 'square'));
   }
 
   /** 割り放題の始まり：太鼓 */

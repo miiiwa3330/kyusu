@@ -126,7 +126,7 @@ git rev-list --left-right --count main...origin/main   # 「0　0」なら同期
 - **ランキングに載せる点数は、サーバーで遊びを再計算してから保存する。** ブラウザが送ってきた点数そのものは信じない（[`docs/tech/api.md`](docs/tech/api.md)）
 - **スマホの縦画面が前提**（390×844 前後）。PC は、縦長の枠を中央に出すだけでよい
 - **重さを落とさない。** 不要なライブラリを足さない。追加するときは `docs/tech/stack.md` に理由を書く。スマホで 60fps を保つため、描く物の数（破片を山にまとめる等）に気を配る
-- **外部の音・画像・フォント・データは、ライセンスを確かめてから使う。** 出どころの分からない素材はリポジトリに置かない。使った素材と条件は [`docs/tech/credits.md`](docs/tech/credits.md) に一覧で残す。効果音は Web Audio で合成し、録音素材は使わない（2026-12-06 時点）
+- **外部の音・画像・フォント・データは、ライセンスを確かめてから使う。** 出どころの分からない素材はリポジトリに置かない。使った素材と条件は [`docs/tech/credits.md`](docs/tech/credits.md) に一覧で残す。効果音は Web Audio で合成する。録音素材は割れる音だけ（CC0 など、ライセンスを確かめたもの。2026-12-07 オーナー決定）
 - **API キーやトークンはリポジトリにコミットしない**（`.dev.vars`・`.env*` は `.gitignore` に入れる）。課金・個人情報を扱う実装は、事前に方針を示して確認を取る
 
 ---
@@ -149,7 +149,8 @@ Node 22 以上。`npm install` してから使う。
 | テスト | `npm test` |
 | 型の確認 | `npm run check` |
 | 本番ビルド | `npm run build` |
-| スマホ幅の画面を撮って確かめる | `npm run shots`（開発サーバーを立ち上げてから。手元の Chrome を使う。画像は `tools/shots/out/`〔コミットしない〕。産地・取っ手・手がかりの一覧は `node tools/shots/gallery.mjs`、注ぐ様子の一覧は `node tools/shots/pour.mjs`、2 本指で蓋の穴を押さえる確かめは `node tools/shots/hole.mjs`） |
+| スマホ幅の画面を撮って確かめる | `npm run shots`（開発サーバーを立ち上げてから。手元の Chrome を使う。画像は `tools/shots/out/`〔コミットしない〕。産地・取っ手・手がかりの一覧は `node tools/shots/gallery.mjs`、注ぐ様子の一覧は `node tools/shots/pour.mjs`、2 本指で蓋の穴を押さえる確かめは `node tools/shots/hole.mjs`、割れ方は `node tools/shots/shatter.mjs`、当たりの演出は `node tools/shots/reveal.mjs`） |
+| 重さを測る（古いスマホのつもりで CPU を 4 倍遅くして 25 秒遊ぶ） | `node tools/shots/perf.mjs`（開発サーバーを立ち上げてから。結果は `docs/tech/stack.md`「重さ」へ） |
 | OGP 画像とホーム画面のアイコンを作り直す | `npm run og`（開発サーバーを立ち上げてから。`public/og.png`・`public/apple-touch-icon.png` を上書きする） |
 | 本番へ出す | `npm run deploy`（**頼まれたときだけ**。手順は [`docs/tech/deploy.md`](docs/tech/deploy.md)） |
 
@@ -165,16 +166,18 @@ src/
   core/             純粋なロジック（ブラウザと Worker で共有）：乱数（rng）・数の正本（rules）・急須の生成（kyusu）・
                     点数と検算（run）。テストは隣に *.test.ts
   game/             1 回の遊びの進行（時間・入力・コンボ・ラッシュ）。描画と音には「出来事」を渡すだけ
-  render/           three.js：舞台と奥の壁（stage）・急須の形（kyusu-mesh）・急須の模様（texture）・割れ方と破片の山（shatter）・
-                    検品台の動き〔持つ・注ぐ・壁へ投げる・壁の跡〕（bench）・注いだ水（water）
-  audio/            効果音の合成（sfx）
-  ui/               DOM の画面：タイトル・遊ぶ画面の表示・鑑定札・指の案内（coach）・結果・ランキング・共有画像
+  render/           three.js：舞台と奥の壁・描画の細かさの自動調整（stage）・急須の形（kyusu-mesh）・急須の模様（texture）・
+                    網目と破片の切り分け（geometry）・割れ方と破片の山（shatter）・
+                    検品台の動き〔持つ・注ぐ・壁へ投げる・壁の跡・大当たりの見せ台〕（bench）・注いだ水（water）・
+                    重さの記録と手の空いた時間の仕事（perf）
+  audio/            効果音（sfx）：割れる音は public/sfx の録音、ほかは合成
+  ui/               DOM の画面：タイトル・遊ぶ画面の表示・鑑定札・当たりの演出（reveal）・指の案内（coach）・結果・ランキング・共有画像
   lib/              API の呼び出し・端末への保存
   main.ts           組み立て
   styles.css        色・文字・部品の値（デザインの値の正本）
 worker/             Cloudflare Worker（Hono）：API とランキングの保存（store）
 migrations/         D1 のテーブル
-public/             そのまま配るファイル（OGP 画像・アイコン）
+public/             そのまま配るファイル（OGP 画像・アイコン・割れる音の録音 sfx/〔出どころは docs/tech/credits.md〕）
 tools/              確かめ用の道具（スマホ幅の画面撮影など）。プロダクトのコードから読み込まない
 docs/               仕様・判断・経緯の正本（地図は docs/README.md）
 ```

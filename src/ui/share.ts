@@ -1,6 +1,6 @@
 // 結果を共有する画像（1080×1350）と、X に投稿する文
-import { GRADE_BY_ID } from '../core/rules';
-import type { RunState } from '../core/run';
+import { GRADE_BY_ID, GRADE_RANK, type GradeId } from '../core/rules';
+import { highlightName, type RunState } from '../core/run';
 import { yen } from '../lib/format';
 
 const W = 1080;
@@ -8,14 +8,15 @@ const H = 1350;
 
 export const HASHTAG = '急須鑑定';
 
-const isRare = (g: string | undefined) => g === 'meihin' || g === 'kokuho';
+/** 名品以上は、共有の文と画像で目立たせる */
+const isRare = (g: GradeId | undefined) => !!g && GRADE_RANK[g] >= GRADE_RANK.meihin;
 
 export function shareText(s: RunState): string {
   const lines = [`急須鑑定で${s.inspected}個を検品して、売上 ${yen(s.score)}円。最大${s.maxCombo}コンボ`];
   const b = s.bestShipped;
-  if (b && isRare(b.grade)) lines.push(`${GRADE_BY_ID[b.grade].name}「${b.mei}」を出荷した`);
+  if (b && isRare(b.grade)) lines.push(`${GRADE_BY_ID[b.grade].name}・${highlightName(b)}を出荷した`);
   const w = s.bestSmashed;
-  if (w && isRare(w.grade)) lines.push(`${GRADE_BY_ID[w.grade].name}「${w.mei}」（${yen(w.value)}円）を割ってしまった…`);
+  if (w && isRare(w.grade)) lines.push(`${GRADE_BY_ID[w.grade].name}・${highlightName(w)}（${yen(w.value)}円）を割ってしまった…`);
   return lines.join('\n');
 }
 
@@ -131,13 +132,13 @@ export async function renderShareImage(s: RunState, snapshot: string | null, day
   const b = s.bestShipped;
   if (b) {
     ctx.fillStyle = isRare(b.grade) ? '#e6b955' : '#f3ead8';
-    ctx.fillText(`いちばんの出荷：${GRADE_BY_ID[b.grade].name}${b.mei ? `「${b.mei}」` : ''} ${yen(b.value)}円`, W / 2, ly);
+    ctx.fillText(`いちばんの出荷：${GRADE_BY_ID[b.grade].name}・${highlightName(b)} ${yen(b.value)}円`, W / 2, ly);
     ly += 52;
   }
   const w = s.bestSmashed;
   if (w && w.value >= 30_000) {
     ctx.fillStyle = '#ff9c82';
-    ctx.fillText(`割ってしまった：${GRADE_BY_ID[w.grade].name}${w.mei ? `「${w.mei}」` : ''} ${yen(w.value)}円`, W / 2, ly);
+    ctx.fillText(`割ってしまった：${GRADE_BY_ID[w.grade].name}・${highlightName(w)} ${yen(w.value)}円`, W / 2, ly);
   }
 
   ctx.fillStyle = '#6d6455';

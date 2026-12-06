@@ -1,7 +1,7 @@
 // 遊んでいる間の表示：売上・残り時間・コンボ・鑑定札・中央の大きな文字・叩いた音の文字・光
 import { kyusuLabel } from '../core/kyusu';
 import type { StepResult } from '../core/run';
-import { DEFECTS, GRADE_BY_ID, ROUND_MS } from '../core/rules';
+import { DEFECTS, GRADE_BY_ID, GRADE_RANK, ROUND_MS } from '../core/rules';
 import { esc, signedYen, yen } from '../lib/format';
 
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector<T>(sel)!;
@@ -74,12 +74,14 @@ export class Hud {
     el.classList.add('pop');
   }
 
-  /** 鑑定札を出す */
-  addTag(r: StepResult) {
+  /**
+   * 鑑定札を出す。良品の出荷は、並品の色で出して返す（呼んだ側が climbTag で色を上げていく）
+   */
+  addTag(r: StepResult): HTMLElement {
     const k = r.kyusu;
     const grade = GRADE_BY_ID[k.grade];
+    const tier = GRADE_RANK[k.grade];
     const name = k.mei ? `銘「${k.mei}」 ${kyusuLabel(k)}` : kyusuLabel(k);
-    const rare = k.grade === 'ippin' || k.grade === 'meihin' || k.grade === 'kokuho';
     let cls: string;
     let stamp: string;
     let amount: string;
@@ -93,7 +95,8 @@ export class Hud {
         label = k.rush ? 'まとめて叩き割る' : `${defectName(k.defect)}があった`;
         break;
       case 'ship-good':
-        cls = rare ? 'rare' : 'good';
+        // 色は並品から始めて、climbTag で上げる（大当たりは画面いっぱいの演出のうしろで最後の色に）
+        cls = tier >= 6 ? `good g${tier}` : 'good g1';
         stamp = grade.name;
         amount = `${mul}${signedYen(r.delta)}`;
         label = name;
@@ -105,7 +108,7 @@ export class Hud {
         label = `${defectName(k.defect)}を出荷した`;
         break;
       default:
-        cls = rare ? 'rare wasted' : 'wasted';
+        cls = `wasted g${tier}`;
         stamp = grade.name;
         amount = `<small>もったいない</small>${signedYen(r.delta)}`;
         label = `${yen(k.value)}円の${name}を割った`;
@@ -116,9 +119,15 @@ export class Hud {
     this.tags.prepend(el);
     // 3 枚より多くは出さない
     while (this.tags.children.length > 3) this.tags.lastElementChild!.remove();
-    const life = rare || r.outcome === 'ship-defect' ? 2200 : 1300;
+    const life = tier >= 4 || r.outcome === 'ship-defect' ? 2400 : tier >= 3 ? 1700 : 1300;
     setTimeout(() => el.classList.add('out'), life);
     setTimeout(() => el.remove(), life + 320);
+    return el;
+  }
+
+  /** 売上の数字の位置（小判の行き先） */
+  get scoreTarget(): HTMLElement {
+    return this.scoreEl;
   }
 
   /** 中央の大きな文字。ms 後に消える（0 なら消さない） */

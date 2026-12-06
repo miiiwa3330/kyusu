@@ -1,17 +1,18 @@
 // 急須 1 個の 3D の形を、core の Kyusu（産地・形・手がかり）から組み立てる
 import * as THREE from 'three';
-import type { Kyusu, ShapeId } from '../core/kyusu';
+import { isPorcelain, type Kyusu, type ShapeId } from '../core/kyusu';
 import { createRng } from '../core/rng';
 import {
   MAT_INNER,
   MAT_GLAZE,
   MAT_RATTAN,
-  buildPieces,
+  buildIntact,
   plainUv,
   revolve,
   tube,
   type Surface,
 } from './geometry';
+import { devPerf } from './perf';
 import { BODY_V0, PLAIN_UV, clayColor, makeKyusuTexture } from './texture';
 
 /** 形ごとの断面（v: 0〜1 の高さ, r: 半径）と高さ */
@@ -20,6 +21,14 @@ const SHAPES: Record<ShapeId, { h: number; pts: [number, number][] }> = {
   hira: { h: 0.38, pts: [[0, 0.34], [0.08, 0.42], [0.28, 0.53], [0.48, 0.56], [0.68, 0.52], [0.86, 0.42], [1, 0.32]] },
   tsutsu: { h: 0.6, pts: [[0, 0.36], [0.06, 0.39], [0.3, 0.41], [0.7, 0.41], [0.88, 0.39], [0.97, 0.34], [1, 0.32]] },
   nashi: { h: 0.55, pts: [[0, 0.28], [0.06, 0.33], [0.2, 0.45], [0.38, 0.49], [0.6, 0.42], [0.8, 0.3], [0.94, 0.23], [1, 0.22]] },
+  // 石瓢：裾が広く、上へすぼまる台形
+  sekihyo: { h: 0.5, pts: [[0, 0.47], [0.04, 0.52], [0.16, 0.51], [0.4, 0.44], [0.66, 0.35], [0.88, 0.27], [1, 0.25]] },
+  // 西施：ふっくらと丸い胴
+  seishi: { h: 0.46, pts: [[0, 0.3], [0.06, 0.39], [0.22, 0.5], [0.45, 0.54], [0.68, 0.5], [0.86, 0.4], [0.97, 0.3], [1, 0.29]] },
+  // 掇球：大きな球を重ねたような、背の高い丸
+  tekkyu: { h: 0.58, pts: [[0, 0.33], [0.08, 0.43], [0.3, 0.53], [0.5, 0.55], [0.72, 0.5], [0.9, 0.37], [1, 0.31]] },
+  // 宝瓶：低く平たい。取っ手がない
+  hohin: { h: 0.3, pts: [[0, 0.42], [0.1, 0.5], [0.32, 0.55], [0.56, 0.56], [0.8, 0.51], [0.95, 0.45], [1, 0.43]] },
 };
 
 // 蓋の空気穴：小さな暗い丸（全部の急須で同じ形・材質を使い回す）
@@ -78,10 +87,10 @@ export function makeMaterials(k: Kyusu): THREE.Material[] {
   const rattan = new THREE.MeshStandardMaterial({ color: 0x7b5833, roughness: 0.75 });
   // 内側：釉のかからない本体の色（磁器は白）。割れた断面だけが明るい素地の色になる
   const inner = new THREE.MeshStandardMaterial({
-    color: k.kiln === 'arita' ? 0xeeeae2 : k.look.color,
+    color: isPorcelain(k.kiln) ? 0xeeeae2 : k.look.color,
     roughness: 0.95,
   });
-  (inner.color as THREE.Color).multiplyScalar(k.kiln === 'arita' ? 1 : 0.8);
+  (inner.color as THREE.Color).multiplyScalar(isPorcelain(k.kiln) ? 1 : 0.8);
   return [glaze, clay, rattan, inner];
 }
 
@@ -100,7 +109,10 @@ export function buildKyusuModel(k: Kyusu): KyusuModel {
   const warp = warpAmt > 0 ? (theta: number, v: number) => 1 + warpAmt * Math.cos(2 * theta + warpPhase) * (0.25 + 0.75 * v) : undefined;
   const warpAt = (theta: number, v: number) => (warp ? warp(theta, v) : 1);
 
+  const tm = performance.now();
   const materials = makeMaterials(k);
+  devPerf('build-texture', performance.now() - tm);
+  const tg = performance.now();
   const root = new THREE.Group();
   const spin = new THREE.Group();
   root.add(spin);
@@ -123,7 +135,7 @@ export function buildKyusuModel(k: Kyusu): KyusuModel {
     warp,
     uvV: (_j, y) => BODY_V0 + (y / H) * (1 - BODY_V0),
   });
-  const body = add(buildPieces(bodySurface, new Int32Array(BODY_NU * bodySurface.nv * 2), 1)[0]!.toGeometry());
+  const body = add(buildIntact(bodySurface));
 
   // 蓋（中心のまわりで傾けられるよう、蓋の中心を原点にする）
   const lidR = mouth * warpAt(0, 1) + 0.02;
@@ -143,7 +155,7 @@ export function buildKyusuModel(k: Kyusu): KyusuModel {
   const lid = new THREE.Group();
   lid.position.y = H;
   spin.add(lid);
-  const lidMesh = add(buildPieces(lidSurface, new Int32Array(24 * lidSurface.nv * 2), 1)[0]!.toGeometry(), lid);
+  const lidMesh = add(buildIntact(lidSurface), lid);
   // 蓋の落とし込み（口の中に入る短い筒）。傾いたときに見える
   const flange = tube(
     [new THREE.Vector3(0, 0.006, 0), new THREE.Vector3(0, -0.035, 0)],
@@ -155,7 +167,8 @@ export function buildKyusuModel(k: Kyusu): KyusuModel {
   // つまみ
   const knobTop = 0.004 + dome;
   let knobGeo: THREE.BufferGeometry;
-  if (k.look.knob === 'ball') knobGeo = new THREE.SphereGeometry(0.036, 16, 12).translate(0, knobTop + 0.028, 0);
+  if (k.look.shape === 'tekkyu') knobGeo = new THREE.SphereGeometry(0.05, 16, 12).translate(0, knobTop + 0.04, 0);
+  else if (k.look.knob === 'ball') knobGeo = new THREE.SphereGeometry(0.036, 16, 12).translate(0, knobTop + 0.028, 0);
   else if (k.look.knob === 'button') knobGeo = new THREE.CylinderGeometry(0.04, 0.05, 0.032, 20).translate(0, knobTop + 0.014, 0);
   else knobGeo = new THREE.TorusGeometry(0.032, 0.011, 8, 20).translate(0, knobTop + 0.036, 0);
   // 破片の山にまとめる処理は添字なしの形を前提にするので、ここでそろえる
@@ -227,7 +240,7 @@ export function buildKyusuModel(k: Kyusu): KyusuModel {
     const a = tube(pts.slice(0, 8), radii.slice(0, 8), { radial: 12, mat: MAT_GLAZE, uv: PLAIN_UV, capStart: true, capEnd: true });
     const b = tube(pts.slice(7), radii.slice(7), { radial: 12, mat: MAT_GLAZE, uv: PLAIN_UV, capStart: true, capEnd: true });
     rigid.push(add(a.toGeometry()), add(b.toGeometry()));
-  } else {
+  } else if (handle === 'top') {
     // 上手：籐の弓なりの持ち手（注ぎ口と直角の面）
     const r = rAt(0.9) - 0.015;
     const curve = new THREE.CatmullRomCurve3([
@@ -244,6 +257,7 @@ export function buildKyusuModel(k: Kyusu): KyusuModel {
     rigid.push(add(a.toGeometry()), add(b.toGeometry()));
   }
 
+  devPerf('build-geometry', performance.now() - tg);
   const disposeIntact = () => {
     for (const m of meshes) m.geometry.dispose();
   };

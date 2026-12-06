@@ -2,18 +2,21 @@
 import './styles.css';
 import { Sfx } from './audio/sfx';
 import { DEFAULT_NAME, jstDay, sanitizeName, type RankingPeriod } from './core/api';
-import { kyusuAt, type Kyusu } from './core/kyusu';
-import type { Action, RunState, StepResult } from './core/run';
-import { COMBO_STEPS, GRADE_BY_ID } from './core/rules';
+import { isPorcelain, kyusuAt, type Kyusu } from './core/kyusu';
+import { highlightName, type Action, type RunState, type StepResult } from './core/run';
+import { COMBO_STEPS, GRADE_BY_ID, GRADE_RANK, REVEAL_FREEZE_MS } from './core/rules';
 import { Session } from './game/session';
 import { fetchRanking, startRun, submitScore } from './lib/api';
 import { esc, yen } from './lib/format';
 import { storage } from './lib/storage';
 import * as THREE from 'three';
 import { Bench } from './render/bench';
+import { whenIdle } from './render/perf';
 import { PED_H, Stage } from './render/stage';
+import { paintKyusuTexture } from './render/texture';
 import { COACH_IDLE_MS, COACH_TOUCH_QUIET_MS, Coach } from './ui/coach';
 import { Hud } from './ui/hud';
+import { BigReveal, climbMs, climbTag, flyCoins, type RevealFx } from './ui/reveal';
 import { renderShareImage, xIntentUrl } from './ui/share';
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector<T>(sel)!;
@@ -32,6 +35,8 @@ const bench = new Bench(stage);
 const sfx = new Sfx();
 const hud = new Hud();
 const coach = new Coach();
+const reveal = new BigReveal();
+sfx.preload();
 /** 遊ぶ間の画面の寄せ（px。正で中身が上へ、負で下へ）。急須と台を画面の下寄りに置く */
 const PLAY_VIEW_SHIFT = -60;
 /** 最後に割る・出荷した時刻と、最後に画面に触れた時刻（指の案内を出すかどうか） */
@@ -81,8 +86,40 @@ let ticket: { token: string; seed: string } | null = null;
 let lastRun: { state: RunState; actions: Action[]; snapshot: string | null; day: string } | null = null;
 let titleIndex = 0;
 
-const soundKind = (k: Kyusu): 'porcelain' | 'clay' => (k.kiln === 'arita' ? 'porcelain' : 'clay');
-const isRare = (k: Kyusu) => k.grade === 'meihin' || k.grade === 'kokuho';
+const soundKind = (k: Kyusu): 'porcelain' | 'clay' => (isPorcelain(k.kiln) ? 'porcelain' : 'clay');
+/** 名品以上（割ったときの演出を大きくする） */
+const isRare = (k: Kyusu) => GRADE_RANK[k.grade] >= GRADE_RANK.meihin;
+
+/** 当たりの演出から鳴らす音と振動 */
+const fx: RevealFx = {
+  upgrade: (s) => sfx.upgrade(s),
+  fake: () => sfx.fake(),
+  blackout: () => sfx.blackout(),
+  heartbeat: () => sfx.heartbeat(),
+  charge: (ms) => sfx.charge(ms),
+  coin: () => sfx.coin(),
+  jackpot: (r) => sfx.jackpot(r),
+  vibrate,
+  shake: (a) => stage.shake(a),
+  flash: (st, c) => hud.flash(st, c),
+};
+
+/** 等級ごとに売上へ飛ばす小判の数（並品 … 幻） */
+const COINS_BY_TIER = [0, 0, 1, 3, 6, 10, 16, 20, 24];
+
+/** 台の上の急須の画面の位置（小判の飛び出す所） */
+function kyusuScreenPos() {
+  return stage.worldToScreen(new THREE.Vector3(0, PED_H + 0.25, 0));
+}
+
+function coinsTo(n: number) {
+  if (n <= 0) return;
+  let arrived = 0;
+  flyCoins(app, kyusuScreenPos(), hud.scoreTarget, n, () => {
+    // 届いた音は数を間引く（重なりすぎないように）
+    if (arrived++ % 2 === 0) sfx.coin();
+  });
+}
 
 function show(id: string | null) {
   for (const s of ['#title', '#result', '#ranking', '#share']) $(s).hidden = s !== id;
@@ -99,7 +136,8 @@ function enterTitle() {
   mode = 'title';
   session?.abort();
   session = null;
-  app.classList.remove('rush', 'playing');
+  app.classList.remove('rush', 'playing', 'fever');
+  reveal.cancel();
   $('#hud').hidden = true;
   $('#controls').hidden = true;
   $('#combo').hidden = true;
@@ -130,7 +168,7 @@ async function startGame() {
   bench.reset();
   hud.reset();
   stage.setViewShift(PLAY_VIEW_SHIFT);
-  app.classList.remove('rush');
+  app.classList.remove('rush', 'fever');
   $('#hud').hidden = false;
   $('#controls').hidden = false;
   app.classList.add('playing');
@@ -146,7 +184,15 @@ async function startGame() {
   const t = await Promise.race([ticketP, sleep(1200).then(() => null)]);
   if (mode !== 'countdown') return;
   ticket = t;
-  const seed = t?.seed ?? `local-${Math.random().toString(16).slice(2, 10)}`;
+  let seed = t?.seed ?? `local-${Math.random().toString(16).slice(2, 10)}`;
+  // 開発の確かめ用：?seed= で急須の並びを決める（ランキングには載せない）。本番のビルドには入らない
+  if (import.meta.env.DEV) {
+    const forced = new URLSearchParams(location.search).get('seed');
+    if (forced) {
+      seed = forced;
+      ticket = null;
+    }
+  }
   hud.banner('はじめ！', '', 500);
   lastDecisionAt = lastTouchAt = performance.now();
   showCoach();
@@ -159,6 +205,8 @@ async function startGame() {
 
 function onPresent(k: Kyusu, enterMs: number, rushStart: boolean) {
   bench.present(k, enterMs, k.rush ? 'drop' : 'slide');
+  // 次の急須の形を、手の空いたときに作っておく
+  if (session) bench.prepare(kyusuAt(session.seed, k.index + 1));
   setTimeout(() => sfx.land(k.cues.lidTilt !== 0), enterMs);
   if (rushStart) {
     sfx.rush();
@@ -171,6 +219,7 @@ function onPresent(k: Kyusu, enterMs: number, rushStart: boolean) {
 function onDecided(r: StepResult) {
   const k = r.kyusu;
   const grade = GRADE_BY_ID[k.grade];
+  const tier = GRADE_RANK[k.grade];
   if (r.decision === 'smash') {
     const rare = isRare(k);
     const flick = throwAim;
@@ -191,41 +240,80 @@ function onDecided(r: StepResult) {
         if (r.outcome === 'smash-good') {
           if (rare) {
             stage.slowMo(0.25, 900);
-            hud.banner(`${grade.name}を割った…<small>銘「${esc(k.mei ?? '')}」 ${yen(k.value)}円</small>`, 'sad', 1700);
+            hud.banner(`${grade.name}を割った…<small>${esc(k.mei ? `銘「${k.mei}」 ` : '')}${yen(k.value)}円</small>`, 'sad', 1700);
             sfx.oops(true);
           } else sfx.oops(false);
-        }
+        } else if (!k.rush && r.correct) coinsTo(2);
       },
     });
   } else {
-    bench.ship();
+    // 絶品以上は、遊びの時計を止めて画面いっぱいに見せる（そのあいだ急須は台の上で回る）
+    const freeze = r.outcome === 'ship-good' ? (REVEAL_FREEZE_MS[k.grade] ?? 0) : 0;
+    if (freeze && session) session.freeze(freeze);
+    bench.ship(freeze);
     sfx.ship(r.correct, r.combo);
     if (r.outcome === 'ship-defect') {
       sfx.claim();
       hud.flash(0.35, '#ff5a3a');
       stage.shake(0.05);
       vibrate([40, 30, 40]);
-    } else if (isRare(k)) {
-      sfx.jackpot(k.grade === 'kokuho');
-      hud.banner(`${grade.name}！<small>銘「${esc(k.mei ?? '')}」 ${yen(k.value)}円</small>`, 'gold', 1700);
-      hud.flash(0.7, '#ffd27a');
-      vibrate([20, 30, 20, 30, 60]);
+    } else if (freeze) {
+      coach.hide();
+      // 札と売上は、演出が終わってから出す（うしろに透けて、先に額が見えてしまわないように）
+      void reveal.play(k, r.delta, r.mul, fx).then(() => {
+        session?.unfreeze();
+        bench.endShowcase();
+        if (mode !== 'playing' || !session) return;
+        hud.addTag(r);
+        hud.setScore(session.state.score, r.delta);
+        coinsTo(COINS_BY_TIER[tier] ?? 0);
+      });
+    } else {
+      // 逸品・名品：止めずに、短く大きく
+      if (tier >= GRADE_RANK.ippin) {
+        const big = tier >= GRADE_RANK.meihin;
+        setTimeout(() => {
+          sfx.jackpot(tier);
+          hud.banner(`${grade.name}！<small>${esc(k.mei ? `銘「${k.mei}」 ` : '')}${yen(r.delta)}円</small>`, `g${tier}`, big ? 1500 : 1000);
+          hud.flash(big ? 0.45 : 0.3, big ? '#ffd27a' : '#ff9a7a');
+          stage.shake(big ? 0.12 : 0.06);
+          vibrate(big ? [20, 30, 20, 30, 60] : [20, 30, 40]);
+        }, climbMs(tier) + 60);
+      }
+      coinsTo(COINS_BY_TIER[tier] ?? 0);
     }
   }
-  hud.addTag(r);
-  hud.setScore(session!.state.score, r.delta);
+  if (!reveal.active) {
+    const tag = hud.addTag(r);
+    if (r.outcome === 'ship-good') {
+      void climbTag(tag, tier, fx);
+      // 売上の数字は、札が上がりきってから動かす
+      // （そのあいだに次を判定しても数字が戻らないよう、その時点の売上を出す）
+      setTimeout(() => mode === 'playing' && session && hud.setScore(session.state.score, r.delta), climbMs(tier));
+    } else hud.setScore(session!.state.score, r.delta);
+  }
   hud.setCombo(r.combo, r.mul);
-  const step = COMBO_STEPS.findIndex((s) => s.at === r.combo && s.at > 0);
+  // フィーバー（売上 ×3）に入った・抜けた
+  const fever = r.mul >= 3;
+  if (fever && !app.classList.contains('fever')) {
+    sfx.fever();
+    if (!freezeActive()) hud.banner('フィーバー！<small>売上 ×3</small>', 'g5', 900);
+  }
+  app.classList.toggle('fever', fever);
+  const step = COMBO_STEPS.findIndex((st) => st.at === r.combo && st.at > 0);
   if (r.correct && step > 0) {
     sfx.comboUp(step);
-    if (!isRare(k)) hud.banner(`${r.combo}コンボ<small>売上 ×${r.mul}</small>`, '', 600);
+    if (tier < GRADE_RANK.ippin && !fever) hud.banner(`${r.combo}コンボ<small>売上 ×${r.mul}</small>`, '', 600);
   }
   if (session!.index >= 3) $('#hint').style.opacity = '0';
 }
 
+/** 大当たりの演出の途中か */
+const freezeActive = () => reveal.active || !!session?.frozen;
+
 async function onEnd(state: RunState, actions: Action[]) {
   mode = 'result';
-  app.classList.remove('rush');
+  app.classList.remove('rush', 'fever');
   $('#controls').hidden = true;
   $('#combo').hidden = true;
   hud.banner('そこまで！', '', 1100);
@@ -274,12 +362,12 @@ function showResult(s: RunState) {
 
   const b = s.bestShipped;
   $('#r-best').innerHTML = b
-    ? `<span class="h-title">いちばんの出荷</span><span class="h-value">${yen(b.value)}円</span><span class="${b.grade === 'meihin' || b.grade === 'kokuho' ? 'grade' : ''}">${GRADE_BY_ID[b.grade].name}</span> ${esc(b.mei ? `銘「${b.mei}」` : b.label)}`
+    ? `<span class="h-title">いちばんの出荷</span><span class="h-value">${yen(b.value)}円</span><span class="${GRADE_RANK[b.grade] >= GRADE_RANK.meihin ? 'grade' : ''}">${GRADE_BY_ID[b.grade].name}</span> ${esc(highlightName(b))}`
     : '';
   const w = s.bestSmashed;
   $('#r-wasted').innerHTML =
     w && s.wastedValue > 0
-      ? `<span class="h-title">割ってしまった良品 ${s.wasted}個</span><span class="h-value">${yen(s.wastedValue)}円</span>いちばんは ${GRADE_BY_ID[w.grade].name}${esc(w.mei ? `「${w.mei}」` : '')}（${yen(w.value)}円）`
+      ? `<span class="h-title">割ってしまった良品 ${s.wasted}個</span><span class="h-value">${yen(s.wastedValue)}円</span>いちばんは ${GRADE_BY_ID[w.grade].name}・${esc(highlightName(w))}（${yen(w.value)}円）`
       : '';
   void submitFlow(s);
 }
@@ -533,6 +621,17 @@ $('#btn-retry').addEventListener('click', () => void startGame());
 $('#btn-home').addEventListener('click', () => {
   sfx.click();
   enterTitle();
+
+// 最初の 1 回だけ重い描画（B品の札の文字など）を、タイトルの間に済ませておく（遊んでいる途中で一瞬止まらないように）
+whenIdle(() => {
+  for (let i = 0; i < 200; i++) {
+    const k = kyusuAt('warm', i);
+    if (k.rush) {
+      paintKyusuTexture(k);
+      break;
+    }
+  }
+});
 });
 $('#btn-ranking').addEventListener('click', () => {
   sfx.unlock();

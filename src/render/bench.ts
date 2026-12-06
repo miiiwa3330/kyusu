@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import type { Kyusu } from '../core/kyusu';
 import { buildKyusuModel, type KyusuModel } from './kyusu-mesh';
+import { devPerf, whenIdle } from './perf';
 import { ShardWorld, type ImpactEvent } from './shatter';
 import { PED_H, WALL_Z, type Stage } from './stage';
 import { Water } from './water';
@@ -36,11 +37,15 @@ const easeOutBack = (t: number) => {
 };
 const easeInCubic = (t: number) => t * t * t;
 
+/** 急須を見分ける鍵（同じ急須なら同じ形） */
+const modelKey = (k: Kyusu) => `${k.index}:${k.look.detailSeed}:${k.grade}:${k.rush ? 1 : 0}`;
+
 interface Moving {
   model: KyusuModel;
   t: number;
   dur: number;
-  kind: 'enter-slide' | 'enter-drop' | 'exit';
+  /** showcase：大当たりの急須を台の上で持ち上げて回して見せる（そのあと出ていく） */
+  kind: 'enter-slide' | 'enter-drop' | 'exit' | 'showcase';
   /** 出ていく動きの始まりの位置と傾き（持ち上げていた急須もそこから流す） */
   from?: THREE.Vector3;
   fromTilt?: number;
@@ -252,10 +257,17 @@ export class Bench {
   /** 持ち上げた急須を台に戻した */
   onPutDown: (() => void) | null = null;
 
+  /** 大当たりを見せるときの金色の光 */
+  private glow = new THREE.PointLight(0xffd88a, 0, 3, 1.6);
+  private glowTarget = 0;
+
   constructor(private stage: Stage) {
     this.shards = new ShardWorld(stage.scene);
     this.marks = new WallMarks(stage.scene);
     this.water = new Water(stage.scene);
+    stage.onQuality((q) => this.shards.setQuality(q));
+    this.glow.position.set(0.3, PED_H + 0.9, 0.9);
+    stage.scene.add(this.glow);
     stage.onUpdate((dt, realDt) => this.update(dt, realDt));
   }
 
@@ -361,8 +373,38 @@ export class Bench {
   }
 
   /** 次の急須を台に乗せる。ms は入ってくる動きの長さ */
+  /** 次に出す急須の形を、手の空いたときに先に作っておく（出すときに一瞬止まらないように） */
+  private prepared: { key: string; model: KyusuModel } | null = null;
+
+  prepare(k: Kyusu) {
+    const key = modelKey(k);
+    if (this.prepared?.key === key) return;
+    whenIdle(() => {
+      if (this.prepared?.key === key) return;
+      this.disposePrepared();
+      const t0 = performance.now();
+      this.prepared = { key, model: buildKyusuModel(k) };
+      devPerf('build', performance.now() - t0);
+    });
+  }
+
+  private disposePrepared() {
+    if (!this.prepared) return;
+    this.prepared.model.disposeIntact();
+    this.prepared.model.disposeMaterials();
+    this.prepared = null;
+  }
+
   present(k: Kyusu, ms: number, kind: 'slide' | 'drop' = 'slide') {
-    const model = buildKyusuModel(k);
+    let model: KyusuModel;
+    if (this.prepared?.key === modelKey(k)) {
+      model = this.prepared.model;
+      this.prepared = null;
+    } else {
+      const t0 = performance.now();
+      model = buildKyusuModel(k);
+      devPerf('build-sync', performance.now() - t0);
+    }
     model.root.position.set(kind === 'slide' ? -2.8 : 0, PED_H + (kind === 'drop' ? 1.4 : 0), 0);
     // 回り始めの向きは毎回変える（手がかりが見えるかどうかも運）
     model.spin.rotation.y = Math.random() * Math.PI * 2;
@@ -378,15 +420,28 @@ export class Bench {
   }
 
   /** 出荷：手前（画面の下）へ滑らせて流す */
-  ship() {
+  /**
+   * 出荷する。showcaseMs を渡すと、その間は台の上で持ち上げて回し、金色に照らして見せてから出ていく（大当たり）
+   */
+  ship(showcaseMs = 0) {
     const model = this.current;
     if (!model) return;
     this.current = null;
     this.water.setModel(null);
     this.sparkles.points.removeFromParent();
     this.moving = this.moving.filter((m) => m.model !== model);
-    this.moving.push({ model, t: 0, dur: 0.2, kind: 'exit', from: model.root.position.clone(), fromTilt: model.root.rotation.z });
+    const from = model.root.position.clone();
+    const fromTilt = model.root.rotation.z;
+    if (showcaseMs > 0) {
+      this.moving.push({ model, t: 0, dur: showcaseMs / 1000, kind: 'showcase', from, fromTilt });
+      this.glowTarget = 2.6;
+    } else this.moving.push({ model, t: 0, dur: 0.2, kind: 'exit', from, fromTilt });
     this.dropHold(null);
+  }
+
+  /** 大当たりの見せ場を早めに切り上げる（画面を叩いて飛ばしたとき） */
+  endShowcase() {
+    for (const m of this.moving) if (m.kind === 'showcase') m.t = Math.max(m.t, m.dur - 0.25);
   }
 
   /** 割る：奥の壁へ投げつけ、当たった瞬間に割る。当たるまでの ms を返す */
@@ -434,6 +489,9 @@ export class Bench {
 
   /** 新しい回の始まりに、破片と急須を片付ける */
   reset() {
+    this.disposePrepared();
+    this.glowTarget = 0;
+    this.glow.intensity = 0;
     this.shards.clear();
     this.water.clear();
     this.marks.clear();
@@ -477,6 +535,8 @@ export class Bench {
     this.marks.update(dt);
     this.shards.update(dt);
     this.sparkles.update(realDt);
+    // 光は消さずに強さ 0 で置いておく（光の数が変わると、すべての材質の作り直しで一瞬止まるため）
+    this.glow.intensity += (this.glowTarget - this.glow.intensity) * (1 - Math.exp(-realDt * 6));
 
     for (const m of this.moving) {
       m.t += realDt;
@@ -487,6 +547,14 @@ export class Bench {
         r.position.y = PED_H;
       } else if (m.kind === 'enter-drop') {
         r.position.y = PED_H + 1.4 * (1 - easeInCubic(k));
+      } else if (m.kind === 'showcase') {
+        // 持ち上げて、速く回してから、ゆっくり回して見せる
+        const from = m.from ?? new THREE.Vector3(0, PED_H, 0);
+        const up = Math.min(1, m.t / 0.45);
+        const e = 1 - Math.pow(1 - up, 3);
+        r.position.set(from.x * (1 - e), THREE.MathUtils.lerp(from.y, PED_H + 0.22, e) + Math.sin(m.t * 2.4) * 0.015 * e, from.z * (1 - e));
+        r.rotation.z = (m.fromTilt ?? 0) * (1 - e);
+        m.model.spin.rotation.y += realDt * (1.2 + 9 * Math.exp(-m.t * 2.2));
       } else {
         const from = m.from ?? new THREE.Vector3(0, PED_H, 0);
         const e = easeInCubic(k);
@@ -499,7 +567,11 @@ export class Bench {
     const finished = this.moving.filter((m) => m.t >= m.dur);
     this.moving = this.moving.filter((m) => m.t < m.dur);
     for (const m of finished) {
-      if (m.kind === 'exit') {
+      if (m.kind === 'showcase') {
+        // 見せ終わったら、いまの位置から出ていく
+        this.glowTarget = 0;
+        this.moving.push({ model: m.model, t: 0, dur: 0.24, kind: 'exit', from: m.model.root.position.clone(), fromTilt: 0 });
+      } else if (m.kind === 'exit') {
         m.model.root.removeFromParent();
         m.model.disposeIntact();
         m.model.disposeMaterials();

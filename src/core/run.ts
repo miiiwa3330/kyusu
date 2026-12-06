@@ -40,7 +40,12 @@ export interface Highlight {
   value: number;
   label: string;
   mei: string | null;
+  /** 実在の名工の作なら、その id（label が「伝 顧景舟 石瓢壺」のような作者と作品の名になる） */
+  master: string | null;
 }
+
+/** 結果や共有に出す呼び名：名工の作なら作者と作品、銘があれば銘、なければ産地と形 */
+export const highlightName = (h: Highlight): string => (h.master ? h.label : h.mei ? `銘「${h.mei}」` : h.label);
 
 export interface RunState {
   score: number;
@@ -83,6 +88,7 @@ const highlight = (k: Kyusu): Highlight => ({
   value: k.value,
   label: kyusuLabel(k),
   mei: k.mei,
+  master: k.master,
 });
 
 /** 判定を 1 つ当てはめる（state を書き換える） */

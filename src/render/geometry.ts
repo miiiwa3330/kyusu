@@ -75,6 +75,8 @@ export function revolve(profile: readonly [number, number][], o: RevolveOptions)
   return { nu, nv, pos, nrm, uv, thickness: o.thickness, openStart: o.openStart, openEnd: o.openEnd };
 }
 
+const ZERO_UV: readonly [number, number] = [0, 0];
+
 /** 材質ごとに三角形をためる入れ物 */
 export class TriBuckets {
   pos: number[][] = Array.from({ length: MAT_COUNT }, () => []);
@@ -90,9 +92,9 @@ export class TriBuckets {
     na: THREE.Vector3,
     nb: THREE.Vector3,
     nc: THREE.Vector3,
-    uva: [number, number] = [0, 0],
-    uvb: [number, number] = [0, 0],
-    uvc: [number, number] = [0, 0],
+    uva: readonly [number, number] = ZERO_UV,
+    uvb: readonly [number, number] = ZERO_UV,
+    uvc: readonly [number, number] = ZERO_UV,
   ) {
     _e1.subVectors(b, a);
     _e2.subVectors(c, a);
@@ -102,27 +104,25 @@ export class TriBuckets {
     const P = this.pos[mat]!;
     const N = this.nrm[mat]!;
     const U = this.uv[mat]!;
-    const push = (p: THREE.Vector3, n: THREE.Vector3, t: [number, number]) => {
-      P.push(p.x, p.y, p.z);
-      N.push(n.x, n.y, n.z);
-      U.push(t[0], t[1]);
-    };
-    if (_fn.dot(_avg) >= 0) {
-      push(a, na, uva);
-      push(b, nb, uvb);
-      push(c, nc, uvc);
-    } else {
-      push(a, na, uva);
-      push(c, nc, uvc);
-      push(b, nb, uvb);
-    }
+    // 向きをそろえる：外向きの法線と逆なら b と c を入れ替える（関数を作らずに直接積む。割るたびに数千回呼ぶ）
+    const flip = _fn.dot(_avg) < 0;
+    const q = flip ? c : b;
+    const r = flip ? b : c;
+    const nq = flip ? nc : nb;
+    const nr = flip ? nb : nc;
+    const uq = flip ? uvc : uvb;
+    const ur = flip ? uvb : uvc;
+    P.push(a.x, a.y, a.z, q.x, q.y, q.z, r.x, r.y, r.z);
+    N.push(na.x, na.y, na.z, nq.x, nq.y, nq.z, nr.x, nr.y, nr.z);
+    U.push(uva[0], uva[1], uq[0], uq[1], ur[0], ur[1]);
   }
 
   /** 平らな面（断面の壁など）。法線は向きのヒント（外側）に合わせる */
   flatQuad(mat: number, a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, d: THREE.Vector3, outward: THREE.Vector3) {
+    const n = _qn;
     _e1.subVectors(b, a);
     _e2.subVectors(d, a);
-    const n = new THREE.Vector3().crossVectors(_e1, _e2);
+    n.crossVectors(_e1, _e2);
     if (n.lengthSq() < 1e-14) {
       _e1.subVectors(c, b);
       _e2.subVectors(d, b);
@@ -191,79 +191,374 @@ const _e1 = new THREE.Vector3();
 const _e2 = new THREE.Vector3();
 const _fn = new THREE.Vector3();
 const _avg = new THREE.Vector3();
+const _qn = new THREE.Vector3();
 
-const vec = (arr: Float32Array, k: number) => new THREE.Vector3(arr[k * 3], arr[k * 3 + 1], arr[k * 3 + 2]);
+// ───── 割れ目を平らな面で切る（2026-12-07） ─────
+// 以前は網目の三角形を丸ごと破片に振り分けていたので、割れ目が三角形の縁に沿った細かい段々になっていた。
+// いまは破片の種（seed）どうしの間の「境の面」で三角形を切り、割れ目をまっすぐな線にする。
+// 境の面には少しだけうねりを足し、定規で引いたような線にならないようにする（docs/devlog/entries/2026-12-07-shatter-planes.md）
+
+/** 多角形の頂点 1 つ分：位置・法線・uv（8 個の数） */
+const STRIDE = 8;
+const MAX_POLY = 24;
+const polyA = new Float64Array(MAX_POLY * STRIDE);
+const polyB = new Float64Array(MAX_POLY * STRIDE);
+const flagA = new Uint8Array(MAX_POLY);
+const flagB = new Uint8Array(MAX_POLY);
+const fval = new Float64Array(MAX_POLY);
+const triIn = new Float64Array(3 * STRIDE);
+const triFlags = new Uint8Array(3);
+const _pa = new THREE.Vector3();
+const _pb = new THREE.Vector3();
+const _pc = new THREE.Vector3();
+const _na = new THREE.Vector3();
+const _nb = new THREE.Vector3();
+const _nc = new THREE.Vector3();
+const _ia = new THREE.Vector3();
+const _ib = new THREE.Vector3();
+const _ic = new THREE.Vector3();
+const _id = new THREE.Vector3();
+const _out = new THREE.Vector3();
+const _ma = new THREE.Vector3();
+const _mb = new THREE.Vector3();
+const _mc = new THREE.Vector3();
+const _uva: [number, number] = [0, 0];
+const _uvb: [number, number] = [0, 0];
+const _uvc: [number, number] = [0, 0];
+
+export interface ShardSeeds {
+  /** 種の位置（網目と同じ座標） */
+  pts: readonly THREE.Vector3[];
+  /** 境の面のうねりの大きさ（網目の座標の長さ） */
+  wobble: number;
+  /** うねりの向きと位相（毎回の割れ方を変える） */
+  phase: number;
+}
 
 /**
- * 網目を三角形（1 マスに 2 つ）ごとに持ち主（破片の番号）に分け、外の面・内の面・断面の壁を作る。
- * 三角形で分けるのは、割れ目が斜めにもぎざぎざに走り、マス目の階段に見えないようにするため。
- * owner[(j * nu + i) * 2 + k] が三角形 (i, j, k) の持ち主（k=0 は右下、k=1 は左上）。全部 0 なら割れていない形
+ * 網目から形を作る。seeds がなければ割れていない 1 個の形、あれば種ごとの破片（外の面・内の面・断面の壁）。
+ * 断面の壁は、切った線と、開いた縁（口など）にだけ作る
  */
-export function buildPieces(s: Surface, owner: Int32Array, pieceCount: number): TriBuckets[] {
+export function buildShards(s: Surface, seeds: ShardSeeds | null = null): TriBuckets[] {
   const { nu, nv, pos, nrm, uv, thickness: t } = s;
-  const out = Array.from({ length: pieceCount }, () => new TriBuckets());
-  const idx = (i: number, j: number) => j * (nu + 1) + i;
-  const P = (i: number, j: number) => vec(pos, idx(i, j));
-  const N = (i: number, j: number) => vec(nrm, idx(i, j));
-  const UV = (i: number, j: number): [number, number] => [uv[idx(i, j) * 2]!, uv[idx(i, j) * 2 + 1]!];
-  const inner = (p: THREE.Vector3, n: THREE.Vector3) => p.clone().addScaledVector(n, -t);
-  /** 三角形の持ち主。網目の外は -1（開いた縁）か、閉じた縁なら自分と同じ扱い */
-  const own = (i: number, j: number, k: number) => owner[(j * nu + (((i % nu) + nu) % nu)) * 2 + k]!;
+  const K = seeds ? seeds.pts.length : 1;
+  const out = Array.from({ length: K }, () => new TriBuckets());
+  const sp = seeds ? seeds.pts : [];
+  const sd = new Float64Array(K);
+  const cand = new Int32Array(K);
+  const wob = seeds ? seeds.wobble : 0;
+  const ph = seeds ? seeds.phase : 0;
 
+  const load = (slot: number, k: number) => {
+    const o = slot * STRIDE;
+    triIn[o] = pos[k * 3]!;
+    triIn[o + 1] = pos[k * 3 + 1]!;
+    triIn[o + 2] = pos[k * 3 + 2]!;
+    triIn[o + 3] = nrm[k * 3]!;
+    triIn[o + 4] = nrm[k * 3 + 1]!;
+    triIn[o + 5] = nrm[k * 3 + 2]!;
+    triIn[o + 6] = uv[k * 2]!;
+    triIn[o + 7] = uv[k * 2 + 1]!;
+  };
+
+  /** 種 a と b の境の面からの符号つきの距離（負なら a の側）。うねりは a と b を入れ替えると符号が逆になる */
+  const field = (P: Float64Array, o: number, a: number, b: number): number => {
+    const A = sp[a]!;
+    const B = sp[b]!;
+    const x = P[o]!, y = P[o + 1]!, z = P[o + 2]!;
+    const dx = B.x - A.x, dy = B.y - A.y, dz = B.z - A.z;
+    const len = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1;
+    let f = (2 * (x * dx + y * dy + z * dz) + (A.x * A.x + A.y * A.y + A.z * A.z) - (B.x * B.x + B.y * B.y + B.z * B.z)) / (2 * len);
+    if (wob > 0) {
+      const lo = Math.min(a, b);
+      const hi = Math.max(a, b);
+      const q = ph + lo * 1.7 + hi * 3.1;
+      const w = Math.sin(x * 23 + y * 7 + z * 17 + q) + 0.5 * Math.sin(x * -11 + y * 31 + z * 5 + q * 1.9);
+      f += (a < b ? 1 : -1) * wob * w;
+    }
+    return f;
+  };
+
+  /** 多角形 src（n 個）を、種 a の側（field <= 0）だけ残して dst に入れる。返り値は残った頂点の数 */
+  const clip = (src: Float64Array, sf: Uint8Array, n: number, dst: Float64Array, df: Uint8Array, a: number, b: number): number => {
+    let allIn = true;
+    let allOut = true;
+    for (let i = 0; i < n; i++) {
+      const f = field(src, i * STRIDE, a, b);
+      fval[i] = f;
+      if (f > 0) allIn = false;
+      else allOut = false;
+    }
+    if (allOut) return 0;
+    if (allIn) {
+      dst.set(src.subarray(0, n * STRIDE));
+      df.set(sf.subarray(0, n));
+      return n;
+    }
+    let m = 0;
+    for (let i = 0; i < n && m < MAX_POLY - 1; i++) {
+      const j = (i + 1) % n;
+      const fp = fval[i]!;
+      const fq = fval[j]!;
+      const pIn = fp <= 0;
+      const qIn = fq <= 0;
+      if (pIn) {
+        dst.set(src.subarray(i * STRIDE, i * STRIDE + STRIDE), m * STRIDE);
+        df[m++] = sf[i]!;
+      }
+      if (pIn !== qIn) {
+        const k = fp / (fp - fq);
+        const o = m * STRIDE;
+        for (let c = 0; c < STRIDE; c++) dst[o + c] = src[i * STRIDE + c]! + (src[j * STRIDE + c]! - src[i * STRIDE + c]!) * k;
+        // 出ていく点からの辺は切り口（壁を作る）、入ってくる点からの辺は元の辺の続き
+        df[m++] = pIn ? 1 : sf[i]!;
+      }
+    }
+    return m;
+  };
+
+  const vtx = (P: Float64Array, i: number, p: THREE.Vector3, n: THREE.Vector3, uvOut: [number, number]) => {
+    const o = i * STRIDE;
+    p.set(P[o]!, P[o + 1]!, P[o + 2]!);
+    n.set(P[o + 3]!, P[o + 4]!, P[o + 5]!).normalize();
+    uvOut[0] = P[o + 6]!;
+    uvOut[1] = P[o + 7]!;
+  };
+
+  /** 多角形を 1 つの破片に足す（外の面・内の面・印のついた辺の壁） */
+  const emit = (P: Float64Array, F: Uint8Array, n: number, b: TriBuckets) => {
+    vtx(P, 0, _pa, _na, _uva);
+    _ia.copy(_pa).addScaledVector(_na, -t);
+    for (let i = 1; i < n - 1; i++) {
+      vtx(P, i, _pb, _nb, _uvb);
+      vtx(P, i + 1, _pc, _nc, _uvc);
+      b.tri(MAT_GLAZE, _pa, _pb, _pc, _na, _nb, _nc, _uva, _uvb, _uvc);
+      _ib.copy(_pb).addScaledVector(_nb, -t);
+      _ic.copy(_pc).addScaledVector(_nc, -t);
+      b.tri(MAT_INNER, _ia, _ib, _ic, _ma.copy(_na).negate(), _mb.copy(_nb).negate(), _mc.copy(_nc).negate());
+    }
+    let walls = false;
+    for (let i = 0; i < n; i++) if (F[i]) walls = true;
+    if (!walls) return;
+    // 多角形の中心（壁の外向きのヒント）
+    let cx = 0, cy = 0, cz = 0;
+    for (let i = 0; i < n; i++) {
+      cx += P[i * STRIDE]!;
+      cy += P[i * STRIDE + 1]!;
+      cz += P[i * STRIDE + 2]!;
+    }
+    cx /= n;
+    cy /= n;
+    cz /= n;
+    for (let i = 0; i < n; i++) {
+      if (!F[i]) continue;
+      const j = (i + 1) % n;
+      vtx(P, i, _pb, _nb, _uvb);
+      vtx(P, j, _pc, _nc, _uvc);
+      _ib.copy(_pb).addScaledVector(_nb, -t);
+      _id.copy(_pc).addScaledVector(_nc, -t);
+      _out.set((_pb.x + _pc.x) / 2 - cx, (_pb.y + _pc.y) / 2 - cy, (_pb.z + _pc.z) / 2 - cz);
+      b.flatQuad(MAT_CLAY, _pb, _pc, _id, _ib, _out);
+    }
+  };
+
+  const triangle = () => {
+    if (!seeds) {
+      flagA.set(triFlags);
+      polyA.set(triIn);
+      emit(polyA, flagA, 3, out[0]!);
+      return;
+    }
+    // 三角形の中心と、そこからいちばん遠い頂点までの長さ
+    const cx = (triIn[0]! + triIn[8]! + triIn[16]!) / 3;
+    const cy = (triIn[1]! + triIn[9]! + triIn[17]!) / 3;
+    const cz = (triIn[2]! + triIn[10]! + triIn[18]!) / 3;
+    let R = 0;
+    // Math.hypot は遅いので平方根で測る（割るたびに数万回呼ぶ）
+    for (let v = 0; v < 3; v++) {
+      const dx = triIn[v * 8]! - cx, dy = triIn[v * 8 + 1]! - cy, dz = triIn[v * 8 + 2]! - cz;
+      R = Math.max(R, Math.sqrt(dx * dx + dy * dy + dz * dz));
+    }
+    let dmin = Infinity;
+    for (let k = 0; k < K; k++) {
+      const q = sp[k]!;
+      const dx = q.x - cx, dy = q.y - cy, dz = q.z - cz;
+      const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
+      sd[k] = d;
+      if (d < dmin) dmin = d;
+    }
+    // 三角形のどこかでいちばん近くなりうる種だけを候補にする（うねりの分の余裕も足す）
+    let nc = 0;
+    for (let k = 0; k < K; k++) if (sd[k]! <= dmin + 2 * R + 3 * wob) cand[nc++] = k;
+    if (nc === 1) {
+      flagA.set(triFlags);
+      polyA.set(triIn);
+      emit(polyA, flagA, 3, out[cand[0]!]!);
+      return;
+    }
+    for (let ci = 0; ci < nc; ci++) {
+      const a = cand[ci]!;
+      polyA.set(triIn);
+      flagA.set(triFlags);
+      let n = 3;
+      let src = polyA, sf = flagA, dst = polyB, df = flagB;
+      for (let cj = 0; cj < nc && n > 0; cj++) {
+        if (cj === ci) continue;
+        n = clip(src, sf, n, dst, df, a, cand[cj]!);
+        [src, dst] = [dst, src];
+        [sf, df] = [df, sf];
+      }
+      if (n >= 3) emit(src, sf, n, out[a]!);
+    }
+  };
+
+  const idx = (i: number, j: number) => j * (nu + 1) + i;
   for (let j = 0; j < nv; j++) {
     for (let i = 0; i < nu; i++) {
-      const a0 = P(i, j), a1 = P(i + 1, j), a2 = P(i + 1, j + 1), a3 = P(i, j + 1);
-      const n0 = N(i, j), n1 = N(i + 1, j), n2 = N(i + 1, j + 1), n3 = N(i, j + 1);
-      const u0 = UV(i, j), u1 = UV(i + 1, j), u2 = UV(i + 1, j + 1), u3 = UV(i, j + 1);
-      const i0 = inner(a0, n0), i1 = inner(a1, n1), i2 = inner(a2, n2), i3 = inner(a3, n3);
-      const m0 = n0.clone().negate(), m1 = n1.clone().negate(), m2 = n2.clone().negate(), m3 = n3.clone().negate();
-      const o0 = own(i, j, 0);
-      const o1 = own(i, j, 1);
-
-      // 右下の三角形 (a0, a1, a2)
-      {
-        const b = out[o0]!;
-        b.tri(MAT_GLAZE, a0, a1, a2, n0, n1, n2, u0, u1, u2);
-        b.tri(MAT_INNER, i0, i1, i2, m0, m1, m2);
-        const c = a0.clone().add(a1).add(a2).divideScalar(3);
-        const wall = (p: THREE.Vector3, q: THREE.Vector3, np: THREE.Vector3, nq: THREE.Vector3) =>
-          b.flatQuad(MAT_CLAY, p, q, inner(q, nq), inner(p, np), p.clone().add(q).multiplyScalar(0.5).sub(c));
-        const below = j === 0 ? (s.openStart ? -1 : o0) : own(i, j - 1, 1);
-        if (below !== o0) wall(a0, a1, n0, n1);
-        if (own(i + 1, j, 1) !== o0) wall(a1, a2, n1, n2);
-        if (o1 !== o0) wall(a2, a0, n2, n0);
-      }
-      // 左上の三角形 (a0, a2, a3)
-      {
-        const b = out[o1]!;
-        b.tri(MAT_GLAZE, a0, a2, a3, n0, n2, n3, u0, u2, u3);
-        b.tri(MAT_INNER, i0, i2, i3, m0, m2, m3);
-        const c = a0.clone().add(a2).add(a3).divideScalar(3);
-        const wall = (p: THREE.Vector3, q: THREE.Vector3, np: THREE.Vector3, nq: THREE.Vector3) =>
-          b.flatQuad(MAT_CLAY, p, q, inner(q, nq), inner(p, np), p.clone().add(q).multiplyScalar(0.5).sub(c));
-        const above = j === nv - 1 ? (s.openEnd ? -1 : o1) : own(i, j + 1, 0);
-        if (above !== o1) wall(a2, a3, n2, n3);
-        if (own(i - 1, j, 0) !== o1) wall(a3, a0, n3, n0);
-        if (o0 !== o1) wall(a0, a2, n0, n2);
-      }
+      // 右下の三角形 (a0, a1, a2)：下の辺が開いた縁なら壁
+      load(0, idx(i, j));
+      load(1, idx(i + 1, j));
+      load(2, idx(i + 1, j + 1));
+      triFlags[0] = j === 0 && s.openStart ? 1 : 0;
+      triFlags[1] = 0;
+      triFlags[2] = 0;
+      triangle();
+      // 左上の三角形 (a0, a2, a3)：上の辺が開いた縁なら壁
+      load(0, idx(i, j));
+      load(1, idx(i + 1, j + 1));
+      load(2, idx(i, j + 1));
+      triFlags[0] = 0;
+      triFlags[1] = j === nv - 1 && s.openEnd ? 1 : 0;
+      triFlags[2] = 0;
+      triangle();
     }
   }
   return out;
 }
 
-/** 網目の三角形の中心（割れ方を決めるため）。並びは buildPieces の owner と同じ */
-export function cellCenters(s: Surface): THREE.Vector3[] {
-  const { nu, nv, pos } = s;
-  const centers: THREE.Vector3[] = [];
-  const idx = (i: number, j: number) => j * (nu + 1) + i;
-  for (let j = 0; j < nv; j++) {
-    for (let i = 0; i < nu; i++) {
-      const a0 = vec(pos, idx(i, j)), a1 = vec(pos, idx(i + 1, j)), a2 = vec(pos, idx(i + 1, j + 1)), a3 = vec(pos, idx(i, j + 1));
-      centers.push(a0.clone().add(a1).add(a2).divideScalar(3));
-      centers.push(a0.add(a2).add(a3).divideScalar(3));
+/**
+ * 割れていない形を、網目から直接作る（外の面・内の面・開いた縁の壁）。
+ * 割るとき用の buildShards より軽い（頂点を共有する。急須を出すたびに作るので、古いスマホのために軽くする）
+ */
+export function buildIntact(s: Surface): THREE.BufferGeometry {
+  const { nu, nv, pos, nrm, uv, thickness: t } = s;
+  const n = (nu + 1) * (nv + 1);
+  const rims = (s.openStart ? 1 : 0) + (s.openEnd ? 1 : 0);
+  const total = n * 2 + rims * (nu + 1) * 2;
+  const P = new Float32Array(total * 3);
+  const N = new Float32Array(total * 3);
+  const U = new Float32Array(total * 2);
+  // 外の面
+  P.set(pos, 0);
+  N.set(nrm, 0);
+  U.set(uv, 0);
+  // 内の面（法線の逆へ厚みの分だけ）
+  for (let k = 0; k < n; k++) {
+    for (let c = 0; c < 3; c++) {
+      P[(n + k) * 3 + c] = pos[k * 3 + c]! - nrm[k * 3 + c]! * t;
+      N[(n + k) * 3 + c] = -nrm[k * 3 + c]!;
     }
   }
-  return centers;
+  const idx = (i: number, j: number) => j * (nu + 1) + i;
+  // 面の向き：最初の面積のあるマスで、三角形の向きと外向きの法線を比べて決める
+  let flip = false;
+  outer: for (let j = 0; j < nv; j++) {
+    for (let i = 0; i < nu; i++) {
+      const a = idx(i, j), b = idx(i + 1, j), c = idx(i + 1, j + 1);
+      _e1.set(pos[b * 3]! - pos[a * 3]!, pos[b * 3 + 1]! - pos[a * 3 + 1]!, pos[b * 3 + 2]! - pos[a * 3 + 2]!);
+      _e2.set(pos[c * 3]! - pos[a * 3]!, pos[c * 3 + 1]! - pos[a * 3 + 1]!, pos[c * 3 + 2]! - pos[a * 3 + 2]!);
+      _fn.crossVectors(_e1, _e2);
+      if (_fn.lengthSq() < 1e-12) continue;
+      flip = _fn.x * nrm[a * 3]! + _fn.y * nrm[a * 3 + 1]! + _fn.z * nrm[a * 3 + 2]! < 0;
+      break outer;
+    }
+  }
+  const glaze: number[] = [];
+  const inner: number[] = [];
+  const clay: number[] = [];
+  const quad = (out: number[], a: number, b: number, c: number, d: number, f: boolean) => {
+    if (f) out.push(a, c, b, a, d, c);
+    else out.push(a, b, c, a, c, d);
+  };
+  for (let j = 0; j < nv; j++) {
+    for (let i = 0; i < nu; i++) {
+      const a = idx(i, j), b = idx(i + 1, j), c = idx(i + 1, j + 1), d = idx(i, j + 1);
+      quad(glaze, a, b, c, d, flip);
+      quad(inner, n + a, n + b, n + c, n + d, !flip);
+    }
+  }
+  // 開いた縁の壁（外の輪と内の輪をつなぐ帯。法線は断面の線の向き）
+  let base = n * 2;
+  const rim = (j: number, dir: 1 | -1) => {
+    const jj = j - dir;
+    for (let i = 0; i <= nu; i++) {
+      const k = idx(i, j);
+      const kk = idx(i, jj);
+      const tx = pos[k * 3]! - pos[kk * 3]!, ty = pos[k * 3 + 1]! - pos[kk * 3 + 1]!, tz = pos[k * 3 + 2]! - pos[kk * 3 + 2]!;
+      const l = Math.sqrt(tx * tx + ty * ty + tz * tz) || 1;
+      for (let side = 0; side < 2; side++) {
+        const v = base + i * 2 + side;
+        const src = side === 0 ? k : n + k;
+        P[v * 3] = P[src * 3]!;
+        P[v * 3 + 1] = P[src * 3 + 1]!;
+        P[v * 3 + 2] = P[src * 3 + 2]!;
+        N[v * 3] = tx / l;
+        N[v * 3 + 1] = ty / l;
+        N[v * 3 + 2] = tz / l;
+      }
+    }
+    for (let i = 0; i < nu; i++) {
+      const o0 = base + i * 2, i0 = o0 + 1, o1 = base + (i + 1) * 2, i1 = o1 + 1;
+      // 縁の帯の向きは、法線（断面の線の向き）に合わせて三角形ごとに決める
+      _e1.set(P[o1 * 3]! - P[o0 * 3]!, P[o1 * 3 + 1]! - P[o0 * 3 + 1]!, P[o1 * 3 + 2]! - P[o0 * 3 + 2]!);
+      _e2.set(P[i0 * 3]! - P[o0 * 3]!, P[i0 * 3 + 1]! - P[o0 * 3 + 1]!, P[i0 * 3 + 2]! - P[o0 * 3 + 2]!);
+      _fn.crossVectors(_e1, _e2);
+      const f = _fn.x * N[o0 * 3]! + _fn.y * N[o0 * 3 + 1]! + _fn.z * N[o0 * 3 + 2]! < 0;
+      if (f) clay.push(o0, i0, o1, o1, i0, i1);
+      else clay.push(o0, o1, i0, o1, i1, i0);
+    }
+    base += (nu + 1) * 2;
+  };
+  if (s.openStart) rim(0, -1);
+  if (s.openEnd) rim(nv, 1);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(P, 3));
+  g.setAttribute('normal', new THREE.BufferAttribute(N, 3));
+  g.setAttribute('uv', new THREE.BufferAttribute(U, 2));
+  const index = [...glaze, ...inner, ...clay];
+  g.setIndex(index);
+  g.addGroup(0, glaze.length, MAT_GLAZE);
+  g.addGroup(glaze.length, inner.length, MAT_INNER);
+  g.addGroup(glaze.length + inner.length, clay.length, MAT_CLAY);
+  g.computeBoundingSphere();
+  return g;
+}
+
+/** 網目の頂点からいくつかを種に選ぶ。near の近くに多く、遠くはまばら（叩いた所ほど細かく割れる） */
+export function pickSeeds(s: Surface, count: number, near: THREE.Vector3, focusBias: number, rand: () => number): THREE.Vector3[] {
+  const n = s.pos.length / 3;
+  const pts: THREE.Vector3[] = [];
+  const P = (k: number) => new THREE.Vector3(s.pos[k * 3], s.pos[k * 3 + 1], s.pos[k * 3 + 2]);
+  // 叩いた点に近い頂点 40 個
+  const order: { k: number; d: number }[] = [];
+  for (let k = 0; k < n; k++) {
+    const dx = s.pos[k * 3]! - near.x, dy = s.pos[k * 3 + 1]! - near.y, dz = s.pos[k * 3 + 2]! - near.z;
+    order.push({ k, d: dx * dx + dy * dy + dz * dz });
+  }
+  order.sort((a, b) => a.d - b.d);
+  const nearest = order.slice(0, 40);
+  for (let c = 0; c < count; c++) {
+    const k = rand() < focusBias ? nearest[Math.floor(Math.pow(rand(), 1.6) * nearest.length)]!.k : Math.floor(rand() * n);
+    const p = P(k);
+    // 頂点の上にぴったり乗らないよう、少しずらす
+    p.x += (rand() - 0.5) * 0.05;
+    p.y += (rand() - 0.5) * 0.05;
+    p.z += (rand() - 0.5) * 0.05;
+    // 近すぎる種は割れ目が細かくなりすぎるので、少し離す
+    if (pts.some((q) => q.distanceToSquared(p) < 0.0016)) continue;
+    pts.push(p);
+  }
+  return pts;
 }
 
 export interface TubeOptions {

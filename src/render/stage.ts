@@ -128,7 +128,14 @@ export class Stage {
   private camTarget = new THREE.Vector3(0, PED_H + 0.22, -0.15);
   /** 画面上の HUD と下のボタンの分、急須を見える帯の真ん中に寄せる（px） */
   private viewShiftPx = 0;
-  /** 描画の解像度（端末の画素比の上限）。遅い端末では自動で下げる */
+  /**
+   * 描画の細かさ（2 = 高い、1 = 中、0 = 低い）。古いスマホでも 60fps に近づけるよう、遅ければ自動で下げる。
+   * 下げるのは解像度・影の細かさと更新の回数・残す破片の山の数（docs/tech/stack.md「重さ」）
+   */
+  quality: 0 | 1 | 2 = 2;
+  private qualityListeners: ((q: 0 | 1 | 2) => void)[] = [];
+  private keyLight!: THREE.SpotLight;
+  private frameNo = 0;
   private pixelRatio = Math.min(window.devicePixelRatio, 2);
   private slowTime = 0;
   private sampleTime = 0;
@@ -164,6 +171,7 @@ export class Stage {
     key.shadow.camera.near = 1;
     key.shadow.camera.far = 10;
     scene.add(key, key.target);
+    this.keyLight = key;
     const rim = new THREE.DirectionalLight(0x9fb6ff, 0.9);
     rim.position.set(2.5, 2.2, -3);
     scene.add(rim);
@@ -287,22 +295,48 @@ export class Stage {
     return this.renderer.domElement.toDataURL(type, quality);
   }
 
-  /** 2 秒ずつ平均のフレーム時間を見て、遅ければ（45fps 未満が 2 回続けば）解像度を一段下げる */
+  /** 描画の細かさが変わったら呼ぶ（破片の山の数などを合わせる） */
+  onQuality(fn: (q: 0 | 1 | 2) => void) {
+    this.qualityListeners.push(fn);
+    fn(this.quality);
+  }
+
+  setQuality(q: 0 | 1 | 2) {
+    if (q === this.quality) return;
+    this.quality = q;
+    this.pixelRatio = Math.min(window.devicePixelRatio, q === 2 ? 2 : q === 1 ? 1.5 : 1.15);
+    this.renderer.setPixelRatio(this.pixelRatio);
+    // 影の細かさ（材質を作り直さずに済む変え方だけを使う）
+    const size = q === 2 ? 1024 : 512;
+    for (const l of [this.keyLight]) {
+      if (l.shadow.mapSize.x !== size) {
+        l.shadow.mapSize.set(size, size);
+        l.shadow.map?.dispose();
+        (l.shadow as { map: THREE.WebGLRenderTarget | null }).map = null;
+      }
+    }
+    // 低いときは、影を 3 コマに 1 回だけ描き直す
+    this.renderer.shadowMap.autoUpdate = q > 0;
+    this.renderer.shadowMap.needsUpdate = true;
+    this.resize();
+    for (const fn of this.qualityListeners) fn(q);
+    if (import.meta.env.DEV) console.info(`[kyusu] 描画の細かさを ${q} にした`);
+  }
+
+  /** 1.5 秒ずつ平均のフレーム時間を見て、遅ければ（50fps 未満が 2 回続けば）描画の細かさを一段下げる */
   private adaptQuality(realDt: number) {
     if (realDt <= 0 || document.hidden) return;
     this.sampleTime += realDt;
     this.sampleFrames++;
-    if (this.sampleTime < 2) return;
+    if (this.sampleTime < 1.5) return;
     const avg = this.sampleTime / this.sampleFrames;
     this.sampleTime = 0;
     this.sampleFrames = 0;
-    if (avg > 1 / 45) this.slowTime++;
+    if (avg > 1 / 50) this.slowTime++;
     else this.slowTime = 0;
-    if (this.slowTime >= 2 && this.pixelRatio > 1) {
+    if (this.slowTime >= 2 && this.quality > 0) {
       this.slowTime = 0;
-      this.pixelRatio = Math.max(1, this.pixelRatio - 0.5);
-      this.renderer.setPixelRatio(this.pixelRatio);
-      this.resize();
+      this.setQuality((this.quality - 1) as 0 | 1);
     }
   }
 
@@ -338,6 +372,8 @@ export class Stage {
       this.camera.position.copy(this.camBase);
       this.camera.lookAt(this.camTarget);
     }
+    this.frameNo++;
+    if (!this.renderer.shadowMap.autoUpdate && this.frameNo % 3 === 0) this.renderer.shadowMap.needsUpdate = true;
     this.renderer.render(this.scene, this.camera);
   }
 }

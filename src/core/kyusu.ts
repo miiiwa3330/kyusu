@@ -6,6 +6,7 @@ import {
   GOOD_DULL,
   GRADES,
   GRADE_BY_ID,
+  gradeAtLeast,
   KILN_SPOTS,
   MAX_ACTIONS,
   POUR,
@@ -16,10 +17,12 @@ import {
   type GradeId,
 } from './rules';
 
-export type KilnId = 'tokoname' | 'banko' | 'yixing' | 'arita' | 'bizen';
-export type HandleType = 'side' | 'back' | 'top';
-export type ShapeId = 'maru' | 'hira' | 'tsutsu' | 'nashi';
-export type PatternId = 'plain' | 'sometsuke' | 'goma' | 'hidasuki' | 'kanna' | 'tsuru';
+export type KilnId = 'tokoname' | 'banko' | 'yixing' | 'arita' | 'bizen' | 'kyo' | 'kutani';
+/** none：取っ手のない宝瓶 */
+export type HandleType = 'side' | 'back' | 'top' | 'none';
+/** 実在の急須の型：石瓢（せきひょう）・西施（せいし）・掇球（てっきゅう）・宝瓶（ほうひん） */
+export type ShapeId = 'maru' | 'hira' | 'tsutsu' | 'nashi' | 'sekihyo' | 'seishi' | 'tekkyu' | 'hohin';
+export type PatternId = 'plain' | 'sometsuke' | 'goma' | 'hidasuki' | 'kanna' | 'tsuru' | 'akae' | 'gosai';
 export type KnobId = 'ball' | 'button' | 'ring';
 
 export interface Kiln {
@@ -52,6 +55,7 @@ export const KILNS: readonly Kiln[] = [
       { id: 'maru', weight: 4 },
       { id: 'hira', weight: 3 },
       { id: 'tsutsu', weight: 1 },
+      { id: 'hohin', weight: 1.5 },
     ],
     patterns: [
       { id: 'plain', weight: 6 },
@@ -71,6 +75,7 @@ export const KILNS: readonly Kiln[] = [
     shapes: [
       { id: 'maru', weight: 3 },
       { id: 'hira', weight: 3 },
+      { id: 'tekkyu', weight: 1 },
     ],
     patterns: [
       { id: 'plain', weight: 5 },
@@ -89,9 +94,12 @@ export const KILNS: readonly Kiln[] = [
     ],
     handles: [{ type: 'back', weight: 1 }],
     shapes: [
-      { id: 'maru', weight: 3 },
+      { id: 'maru', weight: 2 },
       { id: 'nashi', weight: 3 },
       { id: 'tsutsu', weight: 1 },
+      { id: 'sekihyo', weight: 2 },
+      { id: 'seishi', weight: 2 },
+      { id: 'tekkyu', weight: 1.5 },
     ],
     patterns: [{ id: 'plain', weight: 1 }],
     gloss: 0.35,
@@ -135,6 +143,7 @@ export const KILNS: readonly Kiln[] = [
       { id: 'maru', weight: 2 },
       { id: 'tsutsu', weight: 2 },
       { id: 'hira', weight: 1 },
+      { id: 'hohin', weight: 1 },
     ],
     patterns: [
       { id: 'goma', weight: 3 },
@@ -144,13 +153,99 @@ export const KILNS: readonly Kiln[] = [
     gloss: 0.1,
     weight: 1,
   },
+  {
+    id: 'kyo',
+    name: '京焼',
+    clays: [
+      { name: '白磁', color: 0xf0ece2, weight: 3 },
+      { name: '青磁', color: 0x9cc0b0, weight: 1 },
+    ],
+    handles: [
+      { type: 'top', weight: 3 },
+      { type: 'side', weight: 3 },
+    ],
+    shapes: [
+      { id: 'maru', weight: 3 },
+      { id: 'hira', weight: 2 },
+      { id: 'nashi', weight: 1 },
+    ],
+    patterns: [
+      { id: 'akae', weight: 2 },
+      { id: 'sometsuke', weight: 2 },
+      { id: 'plain', weight: 1 },
+    ],
+    gloss: 1,
+    weight: 0.8,
+  },
+  {
+    id: 'kutani',
+    name: '九谷焼',
+    clays: [{ name: '色絵', color: 0xf2eee4, weight: 1 }],
+    handles: [
+      { type: 'side', weight: 2 },
+      { type: 'top', weight: 2 },
+    ],
+    shapes: [
+      { id: 'maru', weight: 3 },
+      { id: 'hira', weight: 2 },
+    ],
+    patterns: [{ id: 'gosai', weight: 1 }],
+    gloss: 1,
+    weight: 0.6,
+  },
 ];
+
+/** 磁器（叩くと高く澄んだ音・内側が白い） */
+export const isPorcelain = (kiln: KilnId): boolean => kiln === 'arita' || kiln === 'kyo' || kiln === 'kutani';
+
+/**
+ * 実在の名工の急須（2026-12-07 オーナー決定：作家名を出す。ただし不良品には使わない）。
+ * 絶品以上を出荷したときだけ、札に作者と作品の名で出る。額はゲームの中の値で、実際の評価額ではない。
+ * 生没年・作風の出どころは docs/tech/credits.md
+ */
+export interface Masterwork {
+  id: string;
+  /** 作者（明・清の名工は「伝」を付ける） */
+  maker: string;
+  /** 作品の呼び名 */
+  title: string;
+  kiln: KilnId;
+  clay: { name: string; color: number };
+  shape: ShapeId;
+  handle: HandleType;
+  pattern: PatternId;
+  /** この作品が出る等級 */
+  grades: readonly GradeId[];
+}
+
+export const MASTERWORKS: readonly Masterwork[] = [
+  { id: 'shi-dabin', maker: '伝 時大彬', title: '梨形壺', kiln: 'yixing', clay: { name: '紫泥', color: 0x5e3426 }, shape: 'nashi', handle: 'back', pattern: 'plain', grades: ['maboroshi'] },
+  { id: 'gu-jingzhou', maker: '伝 顧景舟', title: '石瓢壺', kiln: 'yixing', clay: { name: '紫泥', color: 0x67392a }, shape: 'sekihyo', handle: 'back', pattern: 'plain', grades: ['maboroshi', 'kokuho'] },
+  { id: 'chen-mingyuan', maker: '伝 陳鳴遠', title: '瓜形壺', kiln: 'yixing', clay: { name: '段泥', color: 0xb69462 }, shape: 'maru', handle: 'back', pattern: 'plain', grades: ['kokuho'] },
+  { id: 'shao-daheng', maker: '伝 邵大亨', title: '掇球壺', kiln: 'yixing', clay: { name: '紫泥', color: 0x6a3a2b }, shape: 'tekkyu', handle: 'back', pattern: 'plain', grades: ['kokuho', 'zeppin'] },
+  { id: 'aoki-mokubei', maker: '伝 青木木米', title: '赤絵 急須', kiln: 'kyo', clay: { name: '白磁', color: 0xf0ece2 }, shape: 'maru', handle: 'side', pattern: 'akae', grades: ['kokuho'] },
+  { id: 'jozan-3', maker: '三代 山田常山', title: '朱泥 横手急須', kiln: 'tokoname', clay: { name: '朱泥', color: 0xb4532c }, shape: 'maru', handle: 'side', pattern: 'plain', grades: ['kokuho', 'zeppin'] },
+  { id: 'jozan-1', maker: '初代 山田常山', title: '朱泥 急須', kiln: 'tokoname', clay: { name: '朱泥', color: 0xae4f2a }, shape: 'hira', handle: 'side', pattern: 'plain', grades: ['zeppin'] },
+  { id: 'hui-mengchen', maker: '伝 惠孟臣', title: '孟臣壺', kiln: 'yixing', clay: { name: '朱泥', color: 0xa2462a }, shape: 'nashi', handle: 'back', pattern: 'plain', grades: ['zeppin'] },
+  { id: 'mori-yusetsu', maker: '伝 森有節', title: '有節萬古 急須', kiln: 'banko', clay: { name: '紫泥', color: 0x5b3a31 }, shape: 'maru', handle: 'side', pattern: 'tsuru', grades: ['zeppin'] },
+];
+
+export const masterworkById = (id: string | null): Masterwork | null => (id ? (MASTERWORKS.find((m) => m.id === id) ?? null) : null);
 
 const KILN_BY_ID = Object.fromEntries(KILNS.map((k) => [k.id, k])) as Record<KilnId, Kiln>;
 export const kilnById = (id: KilnId): Kiln => KILN_BY_ID[id];
 
-export const SHAPE_NAME: Record<ShapeId, string> = { maru: '丸形', hira: '平形', tsutsu: '筒形', nashi: '梨形' };
-export const HANDLE_NAME: Record<HandleType, string> = { side: '横手', back: '後手', top: '上手' };
+export const SHAPE_NAME: Record<ShapeId, string> = {
+  maru: '丸形',
+  hira: '平形',
+  tsutsu: '筒形',
+  nashi: '梨形',
+  sekihyo: '石瓢',
+  seishi: '西施',
+  tekkyu: '掇球',
+  hohin: '宝瓶',
+};
+export const HANDLE_NAME: Record<HandleType, string> = { side: '横手', back: '後手', top: '上手', none: '' };
 
 /** 良い品につく銘（ゲームの中の架空の名前） */
 const MEI = [
@@ -222,11 +317,22 @@ export interface Kyusu {
   look: KyusuLook;
   /** 銘（逸品以上だけ） */
   mei: string | null;
+  /** 実在の名工の作（絶品以上だけ。MASTERWORKS の id） */
+  master: string | null;
 }
 
-/** 札に出す呼び名。例：常滑焼 朱泥 横手急須 */
+/** 形の呼び名。例：横手急須・石瓢壺・宝瓶 */
+function vesselName(look: KyusuLook): string {
+  if (look.shape === 'hohin') return '宝瓶';
+  if (look.shape === 'sekihyo' || look.shape === 'seishi' || look.shape === 'tekkyu') return `${SHAPE_NAME[look.shape]}壺`;
+  return `${HANDLE_NAME[look.handle]}急須`;
+}
+
+/** 札に出す呼び名。例：常滑焼 朱泥 横手急須、伝 顧景舟 石瓢壺 */
 export function kyusuLabel(k: Kyusu): string {
-  return `${kilnById(k.kiln).name} ${k.clayName} ${HANDLE_NAME[k.look.handle]}急須`;
+  const m = masterworkById(k.master);
+  if (m) return `${m.maker} ${m.title}`;
+  return `${kilnById(k.kiln).name} ${k.clayName} ${vesselName(k.look)}`;
 }
 
 // 割り放題の位置は、種ごとに一度だけ計算して覚えておく
@@ -271,11 +377,13 @@ export function kyusuAt(seed: string, index: number): Kyusu {
   const rng = createRng(`${seed}:${index}`);
   const rush = isRush(seed, index);
 
-  const kiln = rng.weighted(KILNS);
-  const clay = rng.weighted(kiln.clays);
-  const handle = rng.weighted(kiln.handles).type;
-  const shape = rng.weighted(kiln.shapes).id;
-  const pattern = rng.weighted(kiln.patterns).id;
+  let kiln = rng.weighted(KILNS);
+  let clay: { name: string; color: number } = rng.weighted(kiln.clays);
+  let handle = rng.weighted(kiln.handles).type;
+  let shape = rng.weighted(kiln.shapes).id;
+  let pattern = rng.weighted(kiln.patterns).id;
+  // 宝瓶は取っ手を持たない
+  if (shape === 'hohin') handle = 'none';
 
   const grade = rush ? GRADE_BY_ID.defect : rng.weighted(GRADES);
   const value = grade.max > 0 ? Math.round(rng.range(grade.min, grade.max) / 100) * 100 : 0;
@@ -326,7 +434,7 @@ export function kyusuAt(seed: string, index: number): Kyusu {
     detailSeed: rng.int(0, 0x7fffffff),
   };
 
-  const mei = grade.id === 'ippin' || grade.id === 'meihin' || grade.id === 'kokuho' ? rng.pick(MEI) : null;
+  const mei = gradeAtLeast(grade.id, 'ippin') ? rng.pick(MEI) : null;
 
   // 注いだときの手がかり（ほかの手がかりのあとに引く。形や色の出方を変えないため）
   cues.streamKind = rng.pick(STREAM_KINDS);
@@ -343,5 +451,20 @@ export function kyusuAt(seed: string, index: number): Kyusu {
   if (defect === 'futa') cues.leak = rng.range(SEAL.defect[0], SEAL.defect[1]);
   else if (rng.chance(SEAL.goodSlow)) cues.leak = rng.range(SEAL.goodRange[0], SEAL.goodRange[1]);
 
-  return { index, rush, kiln: kiln.id, clayName: clay.name, grade: grade.id, value, defect, cues, look, mei };
+  // 絶品以上は、実在の名工の作（いちばん最後に引く。ほかの急須の出方を変えないため）
+  let master: string | null = null;
+  if (gradeAtLeast(grade.id, 'zeppin')) {
+    const pool = MASTERWORKS.filter((m) => m.grades.includes(grade.id));
+    const m = rng.pick(pool);
+    master = m.id;
+    kiln = kilnById(m.kiln);
+    clay = m.clay;
+    shape = m.shape;
+    handle = m.handle;
+    pattern = m.pattern;
+    Object.assign(look, { shape, handle, pattern, color: jitter(clay.color, rng, 0.03), gloss: kiln.gloss });
+  }
+
+  // 実在の作には、架空の銘を付けない
+  return { index, rush, kiln: kiln.id, clayName: clay.name, grade: grade.id, value, defect, cues, look, mei: master ? null : mei, master };
 }

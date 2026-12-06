@@ -13,3 +13,7 @@ summary: 開発の経緯の目次。1 テーマ 1 ファイルで、なぜそう
 | 2026-12-06 | [`entries/2026-12-06-balance-spam.md`](entries/2026-12-06-balance-spam.md) | 「割る」の連打がいちばん稼げた問題と、「もったいない」の減点 |
 | 2026-12-07 | [`entries/2026-12-07-pour-and-throw.md`](entries/2026-12-07-pour-and-throw.md) | 注いで水切れ・水の出を見る／奥の壁へ投げて割る：操作の分け方・水の筋の見せ方・釣り合い |
 | 2026-12-07 | [`entries/2026-12-07-hole-press.md`](entries/2026-12-07-hole-press.md) | 注ぎながら蓋の穴を押さえる確認：2 本目の指にした理由・蓋の合わせ不良に含めた理由・釣り合い |
+| 2026-12-07 | [`entries/2026-12-07-shatter-planes.md`](entries/2026-12-07-shatter-planes.md) | 破片の縁を段々に：平らな面で切り分ける割り方に変えた理由と重さの工夫 |
+| 2026-12-07 | [`entries/2026-12-07-smash-sound.md`](entries/2026-12-07-smash-sound.md) | 割れる音を CC0 の陶器の録音に：ガラスっぽさの見立て・音の明るさで選んだ方法 |
+| 2026-12-07 | [`entries/2026-12-07-grades-and-reveal.md`](entries/2026-12-07-grades-and-reveal.md) | 9 段の等級・名工の作・札の色が上がる当たりの演出：出る割合・中央値で見る理由・時計を止めても検算が通る理由 |
+| 2026-12-07 | [`entries/2026-12-07-performance.md`](entries/2026-12-07-performance.md) | 古めのスマホのために：CPU を遅くした計測・描画の細かさの自動調整・次の急須を先に作る |

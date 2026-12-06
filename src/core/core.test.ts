@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { createRng, hashString } from './rng';
-import { isRush, kyusuAt, kyusuLabel } from './kyusu';
+import { MASTERWORKS, isRush, kyusuAt, kyusuLabel } from './kyusu';
 import { applyDecision, newRunState, replayRun, validateActions, type Action, type Decision } from './run';
-import { CLAIM_PENALTY, ENTER_MS, GRADES, ROUND_MS, SMASH_REWARD, WASTE_PENALTY, comboMultiplier } from './rules';
+import { CLAIM_PENALTY, ENTER_MS, GRADES, GRADE_RANK, ROUND_MS, SMASH_REWARD, WASTE_PENALTY, comboMultiplier } from './rules';
 import type { Kyusu } from './kyusu';
 
 describe('rng', () => {
@@ -109,7 +109,7 @@ describe('急須の生成', () => {
     for (let s = 0; s < 200 && rare < 200; s++) {
       for (let i = 0; i < 300; i++) {
         const k = kyusuAt(`fine${s}`, i);
-        if (k.grade === 'meihin' || k.grade === 'kokuho') {
+        if (GRADE_RANK[k.grade] >= GRADE_RANK.meihin) {
           rare++;
           if (k.cues.fineStream) fine++;
         }
@@ -120,7 +120,7 @@ describe('急須の生成', () => {
   });
 
   it('札の呼び名', () => {
-    expect(kyusuLabel(kyusuAt('x', 0))).toMatch(/急須$/);
+    for (let i = 0; i < 50; i++) expect(kyusuLabel(kyusuAt('x', i))).toMatch(/(急須|壺|宝瓶)$/);
   });
 });
 
@@ -194,21 +194,24 @@ describe('記録の確かめ', () => {
 });
 
 describe('釣り合い（手がかりを見る価値があるか）', () => {
-  // 作戦ごとに、60 秒で判定できる数（速さ）も変えて平均点を比べる。
+  // 作戦ごとに、60 秒で判定できる数（速さ）も変えて点を比べる。
   // 連打（見ない）は 1 個 0.25 秒＝約 220 個、音だけで決める（叩いて即判定）は約 0.6 秒＝100 個、
-  // 見た目と音を読むのは約 1.3 秒＝45 個として計算する（実際の速さは人による。目安）
+  // 見た目と音を読むのは約 1.3 秒＝45 個として計算する（実際の速さは人による。目安）。
+  // 幻（1 億円）のようなまれな大当たりがあるので、平均は数回の大当たりで大きく揺れる。
+  // ふつうの 1 回の手応えは中央値で比べ、平均は参考に出す（2026-12-07。docs/product/game.md「釣り合い」）
   const play = (strategy: (k: Kyusu) => Decision, count: number) => {
-    let total = 0;
-    const runs = 300;
+    const runs = 1000;
+    const xs: number[] = [];
     for (let s = 0; s < runs; s++) {
       const st = newRunState();
       for (let i = 0; i < count; i++) {
         const k = kyusuAt(`bal${s}`, i);
         applyDecision(st, k, strategy(k));
       }
-      total += st.score;
+      xs.push(st.score);
     }
-    return Math.round(total / runs);
+    xs.sort((a, b) => a - b);
+    return { mean: Math.round(xs.reduce((a, b) => a + b, 0) / runs), median: xs[runs / 2]! };
   };
   const looksBad = (k: Kyusu) => k.cues.crack || k.cues.lidTilt !== 0 || k.cues.warp > 0 || k.cues.chip;
   const smashSpam = play(() => 'smash', 220);
@@ -221,15 +224,52 @@ describe('釣り合い（手がかりを見る価値があるか）', () => {
   const perfect = play((k) => (k.grade === 'defect' ? 'smash' : 'ship'), 45);
 
   it('見ずに連打してもほとんど稼げず、手がかりを読むほど稼げる', () => {
-    console.info('平均点', { smashSpam, shipSpam, soundOnly, readCues, readAndPour, perfect });
+    console.info('平均と中央値', { smashSpam, shipSpam, soundOnly, readCues, readAndPour, perfect });
     // 割る連打は B品の山（割り放題）の分だけ少し残る。読む遊び方の 1/5 未満ならよい
-    expect(smashSpam).toBeLessThan(readCues / 5);
-    expect(shipSpam).toBeLessThan(0);
-    expect(readCues).toBeGreaterThan(100_000);
-    expect(perfect).toBeGreaterThan(readCues);
+    expect(smashSpam.median).toBeLessThan(readCues.median / 5);
+    // 出荷の連打は、ふつうは大きく損をする（ごくまれに大当たりを引いて勝つことはある）
+    expect(shipSpam.median).toBeLessThan(0);
+    expect(shipSpam.mean).toBeLessThan(0);
+    expect(readCues.median).toBeGreaterThan(100_000);
+    expect(perfect.median).toBeGreaterThan(readCues.median);
   });
 
   it('注いで確かめると、見て聞くだけより稼げる', () => {
-    expect(readAndPour).toBeGreaterThan(readCues);
+    expect(readAndPour.median).toBeGreaterThan(readCues.median);
+    expect(readAndPour.mean).toBeGreaterThan(readCues.mean);
+  });
+});
+
+describe('等級と名工の急須', () => {
+  it('名工の作は絶品以上だけで、不良品には付かない。作の産地と形になる', () => {
+    let found = 0;
+    for (let i = 0; i < 400_000; i++) {
+      const k = kyusuAt('masters', i);
+      if (k.master) {
+        found++;
+        expect(GRADE_RANK[k.grade]).toBeGreaterThanOrEqual(GRADE_RANK.zeppin);
+        const m = MASTERWORKS.find((x) => x.id === k.master)!;
+        expect(m.grades).toContain(k.grade);
+        expect(k.kiln).toBe(m.kiln);
+        expect(k.look.shape).toBe(m.shape);
+        expect(kyusuLabel(k)).toBe(`${m.maker} ${m.title}`);
+      } else {
+        expect(GRADE_RANK[k.grade]).toBeLessThan(GRADE_RANK.zeppin);
+      }
+    }
+    expect(found).toBeGreaterThan(300);
+  });
+
+  it('どの等級にも名工の作が少なくとも 1 つある', () => {
+    for (const g of ['zeppin', 'kokuho', 'maboroshi'] as const) {
+      expect(MASTERWORKS.some((m) => m.grades.includes(g))).toBe(true);
+    }
+  });
+
+  it('宝瓶には取っ手がない', () => {
+    for (let i = 0; i < 5000; i++) {
+      const k = kyusuAt('hohin', i);
+      if (k.look.shape === 'hohin') expect(k.look.handle).toBe('none');
+    }
   });
 });

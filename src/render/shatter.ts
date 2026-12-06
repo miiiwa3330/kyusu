@@ -1,7 +1,8 @@
 // 割れる：網目を叩いた場所の近くほど細かく分け、破片を飛ばし、床と検品台に当てて止め、止まったら山にまとめる
 import * as THREE from 'three';
-import { MAT_COUNT, TriBuckets, buildPieces, cellCenters, type Surface } from './geometry';
+import { MAT_COUNT, TriBuckets, buildShards, pickSeeds, type Surface } from './geometry';
 import type { KyusuModel } from './kyusu-mesh';
+import { devPerf } from './perf';
 import { PED_H, PED_R, WALL_Z } from './stage';
 
 const GRAVITY = 21;
@@ -10,8 +11,8 @@ const FRICTION = 0.5;
 const SUBSTEPS = 2;
 /** 置き台の天板に乗った破片を外へ滑らせる力（次の急須の邪魔にならないように） */
 const SWEEP = 7;
-/** 山として残す割れた急須の数（古いものから消す） */
-const MAX_PILES = 34;
+/** 山として残す割れた急須の数（古いものから消す）。描画が重い端末では減らす */
+const MAX_PILES_BY_QUALITY = [12, 22, 34] as const;
 
 export interface Shard {
   mesh: THREE.Mesh;
@@ -43,39 +44,40 @@ export interface ImpactEvent {
   x: number;
 }
 
-/** 形の頂点から、いろいろな向きでいちばん外にある点を拾う（床との当たりに使う） */
+/** 当たりを調べる向き（軸の 6 つと斜めの 8 つ） */
+const SUPPORT_DIRS: readonly [number, number, number][] = (() => {
+  const d: [number, number, number][] = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+  const k = 1 / Math.sqrt(3);
+  for (const x of [-k, k]) for (const y of [-k, k]) for (const z of [-k, k]) d.push([x, y, z]);
+  return d;
+})();
+
+/**
+ * 形の頂点から、いろいろな向きでいちばん外にある点を拾う（床と壁との当たりに使う）。
+ * 頂点の配列を直接読む（割るたびに破片 20〜30 個 × 数千の頂点を調べるため）
+ */
 function supportPoints(g: THREE.BufferGeometry): THREE.Vector3[] {
-  const pos = g.getAttribute('position') as THREE.BufferAttribute;
-  const dirs: THREE.Vector3[] = [];
-  for (const x of [-1, 0, 1]) for (const y of [-1, 0, 1]) for (const z of [-1, 0, 1]) if (x || y || z) dirs.push(new THREE.Vector3(x, y, z).normalize());
-  const out: THREE.Vector3[] = [];
-  const v = new THREE.Vector3();
-  for (const d of dirs) {
-    let best = -Infinity;
-    let bi = 0;
-    for (let i = 0; i < pos.count; i++) {
-      v.fromBufferAttribute(pos, i);
-      const s = v.dot(d);
-      if (s > best) {
-        best = s;
-        bi = i;
+  const arr = (g.getAttribute('position') as THREE.BufferAttribute).array as Float32Array;
+  const D = SUPPORT_DIRS.length;
+  const best = new Float64Array(D).fill(-Infinity);
+  const bi = new Int32Array(D);
+  for (let i = 0; i < arr.length; i += 3) {
+    const x = arr[i]!, y = arr[i + 1]!, z = arr[i + 2]!;
+    for (let d = 0; d < D; d++) {
+      const v = SUPPORT_DIRS[d]!;
+      const s = x * v[0] + y * v[1] + z * v[2];
+      if (s > best[d]!) {
+        best[d] = s;
+        bi[d] = i;
       }
     }
-    const p = new THREE.Vector3().fromBufferAttribute(pos, bi);
+  }
+  const out: THREE.Vector3[] = [];
+  for (let d = 0; d < D; d++) {
+    const p = new THREE.Vector3(arr[bi[d]!], arr[bi[d]! + 1], arr[bi[d]! + 2]);
     if (!out.some((q) => q.distanceToSquared(p) < 1e-6)) out.push(p);
   }
   return out;
-}
-
-/** 開発時だけ、重さを window.__kyusuPerf に残す（tools/shots で読む） */
-function devPerf(name: string, ms: number, n: number) {
-  const w = window as unknown as { __kyusuPerf?: Record<string, { max: number; sum: number; count: number; n: number }> };
-  const p = (w.__kyusuPerf ??= {});
-  const e = (p[name] ??= { max: 0, sum: 0, count: 0, n: 0 });
-  e.max = Math.max(e.max, ms);
-  e.sum += ms;
-  e.count++;
-  e.n = Math.max(e.n, n);
 }
 
 const floorAt = (x: number, z: number) => (x * x + z * z < PED_R * PED_R ? PED_H : 0);
@@ -106,6 +108,7 @@ class Debris {
   private dustVel: THREE.Vector3[] = [];
   private dustLife: number[] = [];
   private dustCursor = 0;
+  private dustWasAlive = false;
   private readonly D = 160;
 
   constructor(scene: THREE.Scene) {
@@ -232,8 +235,10 @@ class Debris {
     }
     if (moved) this.mesh.instanceMatrix.needsUpdate = true;
 
+    let dusty = false;
     for (let i = 0; i < this.D; i++) {
       if (this.dustLife[i]! <= 0) continue;
+      dusty = true;
       this.dustLife[i] = this.dustLife[i]! - dt * 1.1;
       const v = this.dustVel[i]!;
       v.multiplyScalar(Math.exp(-dt * 3));
@@ -242,8 +247,12 @@ class Debris {
       this.dustPos[i * 3 + 2] = this.dustPos[i * 3 + 2]! + v.z * dt;
       this.dustCol[i * 4 + 3] = Math.max(0, this.dustLife[i]!) * 0.28;
     }
-    this.dust.geometry.attributes.position!.needsUpdate = true;
-    this.dust.geometry.attributes.color!.needsUpdate = true;
+    // 土ぼこりが残っているときだけ送り直す（毎コマ全部を送ると、古いスマホでは無駄が大きい）
+    if (dusty || this.dustWasAlive) {
+      this.dust.geometry.attributes.position!.needsUpdate = true;
+      this.dust.geometry.attributes.color!.needsUpdate = true;
+    }
+    this.dustWasAlive = dusty;
   }
 }
 
@@ -263,6 +272,12 @@ export class ShardWorld {
   private debris: Debris;
   onImpact: ((e: ImpactEvent) => void) | null = null;
   private impactBudget = 0;
+  private maxPiles: number = MAX_PILES_BY_QUALITY[2];
+
+  /** 描画の細かさ（0〜2）に合わせて、残す山の数を変える */
+  setQuality(q: 0 | 1 | 2) {
+    this.maxPiles = MAX_PILES_BY_QUALITY[q];
+  }
 
   constructor(private scene: THREE.Scene) {
     this.debris = new Debris(scene);
@@ -274,47 +289,20 @@ export class ShardWorld {
     model.root.updateMatrixWorld(true);
     const pieces: { buckets: TriBuckets; matrix: THREE.Matrix4 }[] = [];
 
-    // 胴と蓋：網目を割る
-    const split = (surface: Surface, mesh: THREE.Mesh, count: number, focusBias: number) => {
+    // 胴と蓋：網目を、種どうしの境の面で切って割る
+    const split = (surface: Surface, mesh: THREE.Mesh, count: number, focusBias: number, wobble: number) => {
       const inv = mesh.matrixWorld.clone().invert();
       const local = o.impact.clone().applyMatrix4(inv);
-      const centers = cellCenters(surface);
-      const seeds: THREE.Vector3[] = [];
-      for (let s = 0; s < count; s++) {
-        if (Math.random() < focusBias) {
-          // 叩いた場所の近くに多く
-          const c = centers.reduce(
-            (best, p) => {
-              const d = p.distanceTo(local) + Math.random() * 0.25;
-              return d < best.d ? { p, d } : best;
-            },
-            { p: centers[0]!, d: Infinity },
-          ).p;
-          seeds.push(c.clone().add(new THREE.Vector3((Math.random() - 0.5) * 0.12, (Math.random() - 0.5) * 0.12, (Math.random() - 0.5) * 0.12)));
-        } else {
-          seeds.push(centers[Math.floor(Math.random() * centers.length)]!.clone());
-        }
-      }
-      const owner = new Int32Array(centers.length);
-      centers.forEach((c, idx) => {
-        let best = 0;
-        let bd = Infinity;
-        const jitter = Math.random() * 0.035;
-        seeds.forEach((s, si) => {
-          const d = c.distanceTo(s) + jitter * ((si * 7) % 3);
-          if (d < bd) {
-            bd = d;
-            best = si;
-          }
-        });
-        owner[idx] = best;
-      });
-      for (const b of buildPieces(surface, owner, seeds.length)) {
+      const tb = performance.now();
+      const pts = pickSeeds(surface, count, local, focusBias, Math.random);
+      const built = buildShards(surface, { pts, wobble, phase: Math.random() * 100 });
+      if (import.meta.env.DEV) devPerf('shatter-build', performance.now() - tb, pts.length);
+      for (const b of built) {
         if (!b.isEmpty()) pieces.push({ buckets: b, matrix: mesh.matrixWorld.clone() });
       }
     };
-    split(model.bodySurface, model.body, 15 + Math.floor(Math.random() * 7), 0.45);
-    split(model.lidSurface, model.lidMesh, 3 + Math.floor(Math.random() * 2), 0.2);
+    split(model.bodySurface, model.body, 15 + Math.floor(Math.random() * 7 + o.power * 3), 0.5, 0.012);
+    split(model.lidSurface, model.lidMesh, 3 + Math.floor(Math.random() * 2), 0.2, 0.006);
 
     const shards: Shard[] = [];
     const addShard = (geo: THREE.BufferGeometry, worldPos: THREE.Vector3, quat: THREE.Quaternion) => {
@@ -339,7 +327,10 @@ export class ShardWorld {
         .add(new THREE.Vector3((Math.random() - 0.5) * 0.8, 1.6 + Math.random() * 2.4 * o.power, (Math.random() - 0.5) * 0.8));
       const ang = new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar((10 + Math.random() * 22) / (0.4 + size * 4));
       const rr = Math.max(0.02, size * 0.7);
-      shards.push({ mesh, vel, ang, support: supportPoints(geo), invI: 1 / (0.4 * rr * rr), size, sleeping: false, rest: 0, age: 0 });
+      const ts = performance.now();
+      const support = supportPoints(geo);
+      if (import.meta.env.DEV) devPerf('shatter-support', performance.now() - ts, 1);
+      shards.push({ mesh, vel, ang, support, invI: 1 / (0.4 * rr * rr), size, sleeping: false, rest: 0, age: 0 });
     };
 
     for (const pc of pieces) {
@@ -535,7 +526,7 @@ export class ShardWorld {
     mesh.matrixAutoUpdate = false;
     this.scene.add(mesh);
     this.piles.push({ mesh, disposeMaterials: b.disposeMaterials });
-    while (this.piles.length > MAX_PILES) {
+    while (this.piles.length > this.maxPiles) {
       const old = this.piles.shift()!;
       old.mesh.removeFromParent();
       old.mesh.geometry.dispose();

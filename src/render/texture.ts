@@ -2,7 +2,7 @@
 // 横 = 胴を一周（u）、縦 = 胴の高さ（v。上が口）。下の 16px は無地（注ぎ口・取っ手・蓋が使う）
 import * as THREE from 'three';
 import { createRng, type Rng } from '../core/rng';
-import type { Kyusu } from '../core/kyusu';
+import { isPorcelain, type Kyusu } from '../core/kyusu';
 
 export const TEX_W = 512;
 export const TEX_H = 256;
@@ -20,23 +20,41 @@ const mix = (a: number, b: number, t: number): number => {
 
 /** 割れた断面・内側の土の色（釉の下の素地） */
 export function clayColor(k: Kyusu): number {
-  if (k.kiln === 'arita') return 0xe8e4da;
+  if (isPorcelain(k.kiln)) return 0xe8e4da;
   return mix(k.look.color, 0xd9c3a0, 0.35);
 }
 
 /** v（0 = 底, 1 = 口）→ canvas の y */
 const vy = (v: number) => (1 - v) * (TEX_H - 16);
 
+/**
+ * 土のざらつき。小さなざらつきの絵を 1 枚だけ作り、敷き詰めて重ねる（急須ごとに画素を 1 つずつ書き換えると、
+ * 古いスマホで 1 個あたり数十 ms かかるため）。敷き詰める位置をずらすので、急須ごとに模様は少し違って見える
+ */
+const GRAIN = 128;
+let grainTile: HTMLCanvasElement | null = null;
 function grain(ctx: CanvasRenderingContext2D, rng: Rng, strength: number) {
-  const img = ctx.getImageData(0, 0, TEX_W, TEX_H);
-  const d = img.data;
-  for (let i = 0; i < d.length; i += 4) {
-    const n = (rng.next() - 0.5) * strength;
-    d[i] = Math.max(0, Math.min(255, d[i]! + n));
-    d[i + 1] = Math.max(0, Math.min(255, d[i + 1]! + n));
-    d[i + 2] = Math.max(0, Math.min(255, d[i + 2]! + n));
+  if (!grainTile) {
+    grainTile = document.createElement('canvas');
+    grainTile.width = grainTile.height = GRAIN;
+    const g = grainTile.getContext('2d')!;
+    const img = g.createImageData(GRAIN, GRAIN);
+    const d = img.data;
+    const r = createRng('grain');
+    for (let i = 0; i < d.length; i += 4) {
+      const v = r.next() < 0.5 ? 0 : 255;
+      d[i] = d[i + 1] = d[i + 2] = v;
+      d[i + 3] = Math.round(r.next() * 255);
+    }
+    g.putImageData(img, 0, 0);
   }
-  ctx.putImageData(img, 0, 0);
+  const pattern = ctx.createPattern(grainTile, 'repeat')!;
+  ctx.save();
+  ctx.globalAlpha = Math.min(1, strength / 256);
+  ctx.translate(-rng.int(0, GRAIN - 1), -rng.int(0, GRAIN - 1));
+  ctx.fillStyle = pattern;
+  ctx.fillRect(0, 0, TEX_W + GRAIN, TEX_H + GRAIN);
+  ctx.restore();
 }
 
 /** 周を跨いでも途切れないように、左右に写して描く */
@@ -158,6 +176,95 @@ function tsuru(ctx: CanvasRenderingContext2D, rng: Rng) {
   });
 }
 
+function akae(ctx: CanvasRenderingContext2D, rng: Rng) {
+  // 赤絵：赤の線描きの花と、緑の葉、金の点（京焼の上絵風）
+  const red = 'rgba(196, 52, 28, 0.92)';
+  ctx.strokeStyle = red;
+  ctx.lineCap = 'round';
+  ctx.lineWidth = 2.6;
+  for (const v of [0.92, 0.88]) {
+    ctx.beginPath();
+    ctx.moveTo(0, vy(v));
+    ctx.lineTo(TEX_W, vy(v));
+    ctx.stroke();
+  }
+  // 口のまわりの雷文
+  for (let x = 0; x < TEX_W; x += 16) {
+    ctx.strokeRect(x + 3, vy(0.88) + 3, 9, 7);
+  }
+  const n = rng.int(3, 5);
+  for (let i = 0; i < n; i++) {
+    const cx = (i + rng.range(0.25, 0.75)) * (TEX_W / n);
+    const cy = vy(rng.range(0.38, 0.6));
+    wrapDraw((dx) => {
+      ctx.strokeStyle = red;
+      for (let p = 0; p < 6; p++) {
+        const a = (p / 6) * Math.PI * 2;
+        ctx.beginPath();
+        ctx.ellipse(cx + dx + Math.cos(a) * 13, cy + Math.sin(a) * 13, 12, 6, a, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.fillStyle = 'rgba(204, 160, 60, 0.95)';
+      ctx.beginPath();
+      ctx.arc(cx + dx, cy, 5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(52, 120, 70, 0.85)';
+      for (let j = 0; j < 3; j++) {
+        const a = rng.range(0, Math.PI * 2);
+        ctx.beginPath();
+        ctx.ellipse(cx + dx + Math.cos(a) * 34, cy + Math.sin(a) * 30, 10, 4.5, a, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    });
+  }
+}
+
+function gosai(ctx: CanvasRenderingContext2D, rng: Rng) {
+  // 九谷の五彩：緑・黄・紫・紺青・赤で胴を塗り分ける
+  const band = (v0: number, v1: number, color: string) => {
+    ctx.fillStyle = color;
+    ctx.fillRect(0, vy(v1), TEX_W, vy(v0) - vy(v1));
+  };
+  band(0.72, 0.95, 'rgba(46, 104, 64, 0.95)');
+  band(0.05, 0.22, 'rgba(48, 58, 120, 0.95)');
+  band(0.22, 0.72, 'rgba(214, 170, 40, 0.92)');
+  // 緑の帯の菱
+  ctx.fillStyle = 'rgba(214, 170, 40, 0.9)';
+  for (let x = 0; x < TEX_W; x += 24) {
+    ctx.beginPath();
+    ctx.moveTo(x + 12, vy(0.9));
+    ctx.lineTo(x + 20, vy(0.835));
+    ctx.lineTo(x + 12, vy(0.77));
+    ctx.lineTo(x + 4, vy(0.835));
+    ctx.closePath();
+    ctx.fill();
+  }
+  // 黄の地に紫の丸紋と赤の輪郭
+  const n = rng.int(4, 6);
+  for (let i = 0; i < n; i++) {
+    const cx = (i + 0.5) * (TEX_W / n);
+    const cy = vy(0.47);
+    wrapDraw((dx) => {
+      ctx.fillStyle = 'rgba(96, 52, 112, 0.95)';
+      ctx.beginPath();
+      ctx.arc(cx + dx, cy, 26, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(170, 40, 30, 0.95)';
+      ctx.lineWidth = 3;
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(46, 104, 64, 0.95)';
+      ctx.beginPath();
+      ctx.arc(cx + dx, cy, 11, 0, Math.PI * 2);
+      ctx.fill();
+    });
+  }
+  // 細かい点の地紋
+  ctx.fillStyle = 'rgba(30, 20, 10, 0.5)';
+  for (let i = 0; i < 260; i++) {
+    ctx.fillRect(rng.range(0, TEX_W), vy(rng.range(0.22, 0.72)), 1.6, 1.6);
+  }
+}
+
 function spots(ctx: CanvasRenderingContext2D, rng: Rng) {
   // 窯変：焼きむらの黒っぽいしみ（不良ではない）
   const n = rng.int(2, 4);
@@ -248,11 +355,13 @@ export function paintKyusuTexture(k: Kyusu): HTMLCanvasElement {
   if (p === 'hidasuki') hidasuki(ctx, rng);
   if (p === 'kanna') kanna(ctx, rng, base);
   if (p === 'tsuru') tsuru(ctx, rng);
+  if (p === 'akae') akae(ctx, rng);
+  if (p === 'gosai') gosai(ctx, rng);
   if (k.cues.spots) spots(ctx, rng);
   if (k.cues.crack) crack(ctx, rng);
   if (k.rush) bSticker(ctx);
 
-  grain(ctx, rng, k.kiln === 'arita' ? 6 : 16);
+  grain(ctx, rng, isPorcelain(k.kiln) ? 6 : 16);
 
   // 無地の帯（下の 16px）
   ctx.fillStyle = hex(base);

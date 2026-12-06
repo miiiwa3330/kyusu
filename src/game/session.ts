@@ -22,6 +22,9 @@ export class Session {
   private startedAt = 0;
   private pausedTotal = 0;
   private pausedAt: number | null = null;
+  /** 大当たりの演出で時計を止めている（始めた時刻と長さ） */
+  private freezeAt: number | null = null;
+  private freezeMs = 0;
   /** いまの急須を判定できるようになる時刻（遊びの時計） */
   private readyAt = 0;
   private queued: Decision | null = null;
@@ -33,10 +36,43 @@ export class Session {
     private hooks: SessionHooks,
   ) {}
 
-  /** 遊びの時計（ms）。画面を離れている間は進まない */
+  /** 遊びの時計（ms）。画面を離れている間と、大当たりの演出の間は進まない */
   now(): number {
-    const p = this.pausedAt !== null ? performance.now() - this.pausedAt : 0;
-    return performance.now() - this.startedAt - this.pausedTotal - p;
+    const t = performance.now();
+    const p = this.pausedAt !== null ? t - this.pausedAt : 0;
+    const f = this.freezeAt !== null ? Math.min(t - this.freezeAt, this.freezeMs) : 0;
+    return t - this.startedAt - this.pausedTotal - p - f;
+  }
+
+  /**
+   * 演出のあいだ時計を止める。止めている間は判定を受け付けず、次の急須も入ってこない。
+   * 記録の時刻は遊びの時計なので、サーバーの検算はそのまま通る（docs/tech/api.md）
+   */
+  freeze(ms: number) {
+    if (this.ended || ms <= 0) return;
+    this.settleFreeze(true);
+    this.freezeAt = performance.now();
+    this.freezeMs = ms;
+    this.queued = null;
+  }
+
+  /** 止めた時計を、いますぐ動かす（演出を飛ばしたとき） */
+  unfreeze() {
+    this.settleFreeze(true);
+  }
+
+  get frozen(): boolean {
+    return this.freezeAt !== null && performance.now() - this.freezeAt < this.freezeMs;
+  }
+
+  /** 止めていた分を、画面を離れていた分と同じ扱いでまとめる。force ならまだ途中でも打ち切る */
+  private settleFreeze(force = false) {
+    if (this.freezeAt === null) return;
+    const el = performance.now() - this.freezeAt;
+    if (!force && el < this.freezeMs) return;
+    this.pausedTotal += Math.min(el, this.freezeMs);
+    this.freezeAt = null;
+    this.freezeMs = 0;
   }
 
   get remainingMs() {
@@ -58,7 +94,7 @@ export class Session {
 
   /** 判定する。入ってくる途中なら、入り終わったときに 1 回分だけ受け付ける */
   decide(d: Decision) {
-    if (this.ended) return;
+    if (this.ended || this.frozen) return;
     const t = this.now();
     if (t < this.readyAt || this.pendingPresent) {
       this.queued = d;
@@ -69,7 +105,8 @@ export class Session {
 
   /** 毎フレーム呼ぶ */
   update() {
-    if (this.ended || this.pausedAt !== null) return;
+    this.settleFreeze();
+    if (this.ended || this.pausedAt !== null || this.freezeAt !== null) return;
     const t = this.now();
     if (t >= ROUND_MS) {
       this.finish();
@@ -117,6 +154,8 @@ export class Session {
   }
 
   private visibility() {
+    // 演出の途中で画面を離れたら、演出の止めはそこで終える（時計を二重に止めて巻き戻さないため）
+    this.settleFreeze(true);
     if (document.hidden) {
       if (this.pausedAt === null) this.pausedAt = performance.now();
     } else if (this.pausedAt !== null) {

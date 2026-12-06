@@ -11,7 +11,16 @@ export const RUSH_ENTER_MS = 60;
 /** 1 回で判定できる急須の上限（検算用。60 秒をすべてラッシュの速さで割っても届かない数） */
 export const MAX_ACTIONS = 1000;
 
-export type GradeId = 'defect' | 'nami' | 'ryo' | 'ippin' | 'meihin' | 'kokuho';
+export type GradeId =
+  | 'defect'
+  | 'nami'
+  | 'ryo'
+  | 'jouhin'
+  | 'ippin'
+  | 'meihin'
+  | 'zeppin'
+  | 'kokuho'
+  | 'maboroshi';
 
 export interface Grade {
   id: GradeId;
@@ -23,14 +32,37 @@ export interface Grade {
   max: number;
 }
 
+/**
+ * 等級。上の等級ほど「出やすさ × 額」がおおむね同じかそれ以上になるようにし、
+ * 引いた人がランキングの上に来る（運の柱。2026-12-07 オーナー決定「ほどよく当たる」）
+ */
 export const GRADES: readonly Grade[] = [
   { id: 'defect', name: '不良品', weight: 44, min: 0, max: 0 },
-  { id: 'nami', name: '並品', weight: 36, min: 1_000, max: 3_000 },
-  { id: 'ryo', name: '良品', weight: 14, min: 5_000, max: 12_000 },
-  { id: 'ippin', name: '逸品', weight: 5, min: 30_000, max: 60_000 },
-  { id: 'meihin', name: '名品', weight: 0.9, min: 150_000, max: 300_000 },
-  { id: 'kokuho', name: '国宝級', weight: 0.1, min: 1_000_000, max: 1_000_000 },
+  { id: 'nami', name: '並品', weight: 32.005, min: 1_000, max: 3_000 },
+  { id: 'ryo', name: '良品', weight: 15, min: 5_000, max: 12_000 },
+  { id: 'jouhin', name: '上品', weight: 6, min: 15_000, max: 30_000 },
+  { id: 'ippin', name: '逸品', weight: 2.2, min: 40_000, max: 80_000 },
+  { id: 'meihin', name: '名品', weight: 0.6, min: 150_000, max: 300_000 },
+  { id: 'zeppin', name: '絶品', weight: 0.15, min: 600_000, max: 1_200_000 },
+  { id: 'kokuho', name: '国宝級', weight: 0.04, min: 5_000_000, max: 10_000_000 },
+  { id: 'maboroshi', name: '幻', weight: 0.005, min: 100_000_000, max: 100_000_000 },
 ];
+
+/** 等級の高さ（不良品 = 0 … 幻 = 8）。演出の強さを決める */
+export const GRADE_RANK = Object.fromEntries(GRADES.map((g, i) => [g.id, i])) as Record<GradeId, number>;
+
+/** 等級が target 以上か */
+export const gradeAtLeast = (id: GradeId, target: GradeId): boolean => GRADE_RANK[id] >= GRADE_RANK[target];
+
+/**
+ * 出荷して大当たり（絶品以上）を引いたとき、演出のあいだ遊びの時計を止める長さ（ms）。
+ * 止めている間は判定できないので、検算（記録の時刻は遊びの時計）には影響しない（2026-12-07 オーナー決定）
+ */
+export const REVEAL_FREEZE_MS: Partial<Record<GradeId, number>> = {
+  zeppin: 3_000,
+  kokuho: 4_500,
+  maboroshi: 6_500,
+};
 
 export const GRADE_BY_ID = Object.fromEntries(GRADES.map((g) => [g.id, g])) as Record<GradeId, Grade>;
 
@@ -116,9 +148,12 @@ export const FINE_STREAM: Record<GradeId, number> = {
   defect: 0,
   nami: 0,
   ryo: 0.03,
+  jouhin: 0.12,
   ippin: 0.35,
   meihin: 0.9,
+  zeppin: 1,
   kokuho: 1,
+  maboroshi: 1,
 };
 
 /** 良い急須でも鈍い音がする確率（まぎらわしさ） */
@@ -130,9 +165,12 @@ export const SPARKLE: Record<GradeId, number> = {
   defect: 0.02,
   nami: 0.02,
   ryo: 0.06,
+  jouhin: 0.12,
   ippin: 0.3,
   meihin: 0.6,
+  zeppin: 0.75,
   kokuho: 0.85,
+  maboroshi: 1,
 };
 
 /** 割り放題（B品の山）：最初の何個目から、何個おきに、何個続くか */
