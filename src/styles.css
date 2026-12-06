@@ -1105,3 +1105,75 @@ h1 {
     transform: translateY(200px);
   }
 }
+
+/* ───── 蓋の穴を押さえる白い指（押さえている間と、押さえ方の案内） ───── */
+#hole-finger {
+  position: absolute;
+  z-index: 4;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+
+#hole-finger[hidden] {
+  display: none;
+}
+
+/* 指先（上下を返した指の先）が穴に来るように置く */
+#hole-finger svg {
+  position: absolute;
+  left: -20px;
+  top: -58px;
+  width: 40px;
+  height: 52px;
+  transform: rotate(180deg);
+  fill: rgba(255, 255, 255, 0.55);
+  stroke: rgba(255, 255, 255, 0.85);
+  stroke-width: 1.5;
+  filter: drop-shadow(0 3px 8px rgba(0, 0, 0, 0.45));
+}
+
+#hole-finger span {
+  position: absolute;
+  left: 26px;
+  top: -64px;
+  white-space: nowrap;
+  font-size: 11px;
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.85);
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.8);
+}
+
+#hole-finger b {
+  display: block;
+  font-family: var(--font-brush);
+  font-weight: 400;
+  font-size: 20px;
+  color: var(--mizu);
+}
+
+#hole-finger.press span {
+  display: none;
+}
+
+#hole-finger.press svg {
+  top: -54px;
+  fill: rgba(255, 255, 255, 0.65);
+}
+
+#hole-finger.teach svg {
+  animation: hole-tap 1.1s ease-in-out infinite;
+}
+
+@keyframes hole-tap {
+  0%,
+  100% {
+    transform: rotate(180deg) translateY(10px);
+    opacity: 0.5;
+  }
+  45%,
+  60% {
+    transform: rotate(180deg) translateY(0);
+    opacity: 1;
+  }
+}

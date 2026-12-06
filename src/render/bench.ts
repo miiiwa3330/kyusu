@@ -245,6 +245,8 @@ export class Bench {
   private holdTarget = new THREE.Vector3();
   private tilt = 0;
   private tiltTarget = 0;
+  /** 2 本目の指で蓋の穴を押さえている */
+  holePressed = false;
   /** 注いでいる量（0〜1）と、水の筋の乱れ（音のため）。毎フレーム呼ぶ */
   onPour: ((flow: number, rough: number) => void) | null = null;
   /** 持ち上げた急須を台に戻した */
@@ -307,9 +309,28 @@ export class Bench {
   release() {
     if (!this.hold) return;
     this.hold = null;
+    this.holePressed = false;
     this.settling = true;
     this.holdTarget.set(0, PED_H, 0);
     this.tiltTarget = 0;
+  }
+
+  /** 蓋の穴を押さえる・離す（持っているときだけ効く） */
+  pressHole(on: boolean) {
+    this.holePressed = on && !!this.current && (!!this.hold || this.settling);
+  }
+
+  /** 傾けて注げる状態か（穴を押さえる前の量で見る。案内を出すため） */
+  get tiltPouring(): boolean {
+    return !!this.hold && this.water.tiltFlow > 0.25;
+  }
+
+  /** 蓋の穴の位置（world）。持っていないときは null */
+  holeWorld(out = new THREE.Vector3()): THREE.Vector3 | null {
+    const cur = this.current;
+    if (!cur || (!this.hold && !this.settling)) return null;
+    cur.root.updateMatrixWorld(true);
+    return cur.hole.getWorldPosition(out);
   }
 
   /** キーボードで注ぐ（押している間） */
@@ -329,6 +350,7 @@ export class Bench {
   /** 持つ・戻るの状態をやめて、急須をまっすぐ台の上に置く */
   private dropHold(model: KyusuModel | null) {
     this.hold = null;
+    this.holePressed = false;
     this.settling = false;
     this.tilt = this.tiltTarget = 0;
     if (model) model.root.rotation.z = 0;
@@ -378,6 +400,7 @@ export class Bench {
     // 持っている途中・入ってくる途中なら、いまの位置から投げる
     this.hold = null;
     this.settling = false;
+    this.holePressed = false;
     this.tilt = this.tiltTarget = 0;
     const from = model.root.position.clone();
     const aim = o.aim ?? { x: 0, y: 0 };
@@ -506,7 +529,7 @@ export class Bench {
         this.onPutDown?.();
       }
     }
-    this.water.update(dt, flow);
+    this.water.update(dt, flow, this.holePressed);
     this.onPour?.(this.water.flow, this.water.rough);
     if (cur) {
       if (!this.hold && !this.settling) cur.spin.rotation.y += SPIN_SPEED * realDt;

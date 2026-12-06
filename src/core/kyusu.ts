@@ -9,6 +9,7 @@ import {
   KILN_SPOTS,
   MAX_ACTIONS,
   POUR,
+  SEAL,
   RUSH,
   SPARKLE,
   type DefectId,
@@ -197,6 +198,8 @@ export interface KyusuCues {
   streamKind: StreamKind;
   /** 水の筋が特に細くまっすぐで、きらめく（良い品の気配） */
   fineStream: boolean;
+  /** 注ぎながら蓋の穴を押さえたときの漏れ（0 = ピタッと止まる、0.3 未満 = 少し遅れて止まる、それ以上 = 止まらない） */
+  leak: number;
 }
 
 export type StreamKind = 'split' | 'twist' | 'sputter';
@@ -290,6 +293,7 @@ export function kyusuAt(seed: string, index: number): Kyusu {
     stream: 0,
     streamKind: 'split',
     fineStream: false,
+    leak: 0,
   };
   if (grade.id === 'defect') {
     const rule = rng.weighted(rush ? VISIBLE_DEFECTS : DEFECTS);
@@ -335,6 +339,9 @@ export function kyusuAt(seed: string, index: number): Kyusu {
     cues.stream = rng.range(POUR.kakeStream[0], POUR.kakeStream[1]);
     cues.streamKind = 'split';
   } else if (!cues.fineStream && rng.chance(POUR.goodStream)) cues.stream = goodRange();
+  // 蓋の穴を押さえたときの止まり方
+  if (defect === 'futa') cues.leak = rng.range(SEAL.defect[0], SEAL.defect[1]);
+  else if (rng.chance(SEAL.goodSlow)) cues.leak = rng.range(SEAL.goodRange[0], SEAL.goodRange[1]);
 
   return { index, rush, kiln: kiln.id, clayName: clay.name, grade: grade.id, value, defect, cues, look, mei };
 }

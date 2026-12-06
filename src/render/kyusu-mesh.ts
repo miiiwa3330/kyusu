@@ -22,6 +22,10 @@ const SHAPES: Record<ShapeId, { h: number; pts: [number, number][] }> = {
   nashi: { h: 0.55, pts: [[0, 0.28], [0.06, 0.33], [0.2, 0.45], [0.38, 0.49], [0.6, 0.42], [0.8, 0.3], [0.94, 0.23], [1, 0.22]] },
 };
 
+// 蓋の空気穴：小さな暗い丸（全部の急須で同じ形・材質を使い回す）
+const HOLE_GEO = new THREE.CircleGeometry(0.011, 14).rotateX(-Math.PI / 2);
+const HOLE_MAT = new THREE.MeshBasicMaterial({ color: 0x0a0604 });
+
 const BODY_ROWS = 16;
 const BODY_NU = 44;
 export const BODY_THICKNESS = 0.024;
@@ -39,6 +43,8 @@ export interface KyusuModel {
   bodySurface: Surface;
   lidSurface: Surface;
   lidMesh: THREE.Mesh;
+  /** 蓋の空気穴（注ぎながら指で押さえる）。蓋と一緒に動く */
+  hole: THREE.Object3D;
   materials: THREE.Material[];
   height: number;
   radius: number;
@@ -154,6 +160,11 @@ export function buildKyusuModel(k: Kyusu): KyusuModel {
   else knobGeo = new THREE.TorusGeometry(0.032, 0.011, 8, 20).translate(0, knobTop + 0.036, 0);
   // 破片の山にまとめる処理は添字なしの形を前提にするので、ここでそろえる
   const knob = add(withGroup(plainUv(knobGeo.toNonIndexed(), PLAIN_UV)), lid);
+  // 空気穴：つまみの横、持ち上げたとき（注ぎ口が右）に手前に見える側
+  const holeR = lidR * 0.5;
+  const hole = new THREE.Mesh(HOLE_GEO, HOLE_MAT);
+  hole.position.set(-holeR * 0.55, 0.004 + dome * (1 - (holeR / lidR) ** 2) + 0.002, holeR * 0.83);
+  lid.add(hole);
 
   // 蓋の合わせ不良：傾けて、低い側の縁が口に乗るよう持ち上げる
   if (k.cues.lidTilt !== 0) {
@@ -255,6 +266,7 @@ export function buildKyusuModel(k: Kyusu): KyusuModel {
     bodySurface,
     lidSurface,
     lidMesh,
+    hole,
     materials,
     height: H,
     radius: rMax,

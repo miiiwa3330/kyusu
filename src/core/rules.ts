@@ -76,7 +76,8 @@ export interface DefectRule {
  */
 export const DEFECTS: readonly DefectRule[] = [
   { id: 'hibi', name: 'ひび', weight: 32, visible: 0.45, dull: 0.9 },
-  { id: 'futa', name: '蓋の合わせ不良', weight: 16, visible: 0.75, dull: 0.25 },
+  // 蓋の傾きが見えるのは 4 割。見えなくても、注ぎながら蓋の穴を押さえると水が止まらないので分かる（2026-12-07）
+  { id: 'futa', name: '蓋の合わせ不良', weight: 16, visible: 0.4, dull: 0.25 },
   { id: 'yugami', name: '胴の歪み', weight: 16, visible: 0.7, dull: 0.2 },
   { id: 'kake', name: '注ぎ口の欠け', weight: 16, visible: 0.8, dull: 0.15 },
   { id: 'mizukire', name: '水切れ不良', weight: 10, visible: 0, dull: 0.06 },
@@ -96,6 +97,18 @@ export const POUR = {
   goodDrip: 0.08,
   goodStream: 0.08,
   goodRange: [0.1, 0.28] as const,
+};
+
+/**
+ * 蓋の穴を押さえたときの水の止まり方（leak：0 = ピタッと止まる、1 = 止まらずに漏れ続ける）。
+ * 蓋の合わせ不良は、すき間から空気が入るので止まらない（2026-12-07 オーナー決定）
+ */
+export const SEAL = {
+  /** 蓋の合わせ不良の漏れの強さ */
+  defect: [0.45, 1] as const,
+  /** 良い急須でも、止まるまで少しかかる確率と強さ（まぎらわしさ。止まりはする） */
+  goodSlow: 0.06,
+  goodRange: [0.1, 0.25] as const,
 };
 
 /** 水の筋が特に細くまっすぐで、金色にきらめく確率（良い品の気配。注いだときだけ見える） */

@@ -95,6 +95,14 @@ describe('急須の生成', () => {
     expect(seen).toBeGreaterThan(100);
   });
 
+  it('蓋の合わせ不良だけが、穴を押さえても止まらない', () => {
+    for (let i = 0; i < 4000; i++) {
+      const k = kyusuAt('seal', i);
+      if (k.defect === 'futa') expect(k.cues.leak).toBeGreaterThanOrEqual(0.45);
+      else expect(k.cues.leak).toBeLessThan(0.3);
+    }
+  });
+
   it('名品以上は、ほとんど水の筋がきらめく', () => {
     let rare = 0;
     let fine = 0;
@@ -208,7 +216,7 @@ describe('釣り合い（手がかりを見る価値があるか）', () => {
   const soundOnly = play((k) => (k.rush || k.cues.dull ? 'smash' : 'ship'), 100);
   const readCues = play((k) => (k.rush || k.cues.dull || looksBad(k) ? 'smash' : 'ship'), 45);
   // 見た目と音で怪しくないものだけ注いで確かめる（注ぐと 1 個 2 秒ほどかかる。平均 1.6 秒として 37 個）
-  const pourBad = (k: Kyusu) => k.cues.drip > 0.45 || k.cues.stream > 0.45;
+  const pourBad = (k: Kyusu) => k.cues.drip > 0.45 || k.cues.stream > 0.45 || k.cues.leak > 0.3;
   const readAndPour = play((k) => (k.rush || k.cues.dull || looksBad(k) || pourBad(k) ? 'smash' : 'ship'), 37);
   const perfect = play((k) => (k.grade === 'defect' ? 'smash' : 'ship'), 45);
 

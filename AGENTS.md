@@ -149,7 +149,7 @@ Node 22 以上。`npm install` してから使う。
 | テスト | `npm test` |
 | 型の確認 | `npm run check` |
 | 本番ビルド | `npm run build` |
-| スマホ幅の画面を撮って確かめる | `npm run shots`（開発サーバーを立ち上げてから。手元の Chrome を使う。画像は `tools/shots/out/`〔コミットしない〕。産地・取っ手・手がかりの一覧は `node tools/shots/gallery.mjs`、注ぐ様子の一覧は `node tools/shots/pour.mjs`） |
+| スマホ幅の画面を撮って確かめる | `npm run shots`（開発サーバーを立ち上げてから。手元の Chrome を使う。画像は `tools/shots/out/`〔コミットしない〕。産地・取っ手・手がかりの一覧は `node tools/shots/gallery.mjs`、注ぐ様子の一覧は `node tools/shots/pour.mjs`、2 本指で蓋の穴を押さえる確かめは `node tools/shots/hole.mjs`） |
 | OGP 画像とホーム画面のアイコンを作り直す | `npm run og`（開発サーバーを立ち上げてから。`public/og.png`・`public/apple-touch-icon.png` を上書きする） |
 | 本番へ出す | `npm run deploy`（**頼まれたときだけ**。手順は [`docs/tech/deploy.md`](docs/tech/deploy.md)） |
 

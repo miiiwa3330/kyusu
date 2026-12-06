@@ -1,9 +1,10 @@
-// 端末に残すもの（名前・音のオンオフ・自己ベスト・遊んだ回数）。ほかは何も残さない
+// 端末に残すもの（名前・音のオンオフ・自己ベスト・遊んだ回数・穴を押さえた回数）。ほかは何も残さない
 const K = {
   name: 'kyusu.name',
   muted: 'kyusu.muted',
   best: 'kyusu.best',
   plays: 'kyusu.plays',
+  holeTaught: 'kyusu.holeTaught',
 } as const;
 
 const get = (k: string): string | null => {
@@ -46,5 +47,12 @@ export const storage = {
   },
   set plays(v: number) {
     set(K.plays, String(v));
+  },
+  /** 蓋の穴を押さえた回数（「もう 1 本の指で穴を押さえる」の案内を、慣れるまで出すため） */
+  get holeTaught(): number {
+    return Number(get(K.holeTaught) ?? 0) || 0;
+  },
+  set holeTaught(v: number) {
+    set(K.holeTaught, String(v));
   },
 };

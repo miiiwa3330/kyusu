@@ -38,6 +38,29 @@ const PLAY_VIEW_SHIFT = -60;
 let lastDecisionAt = 0;
 let lastTouchAt = 0;
 
+/**
+ * 蓋の穴の上の白い指：押さえている間は指を置き、注いでいるのにまだ押さえたことが少ない人には
+ * 「もう1本の指で穴を押さえる」と軽く叩いて見せる
+ */
+const holeEl = $('#hole-finger');
+const holeTmp = new THREE.Vector3();
+function updateHoleFinger() {
+  const p = mode === 'playing' || mode === 'title' ? bench.holeWorld(holeTmp) : null;
+  const pressing = bench.holePressed;
+  const teach = !pressing && bench.tiltPouring && storage.holeTaught < 3;
+  if (!p || (!pressing && !teach)) {
+    holeEl.hidden = true;
+    return;
+  }
+  const s = stage.worldToScreen(p);
+  const r = app.getBoundingClientRect();
+  holeEl.style.left = `${s.x - r.left}px`;
+  holeEl.style.top = `${s.y - r.top}px`;
+  holeEl.classList.toggle('press', pressing);
+  holeEl.classList.toggle('teach', teach);
+  holeEl.hidden = false;
+}
+
 /** 指の案内を、急須の上に出す */
 function showCoach() {
   const p = stage.worldToScreen(new THREE.Vector3(0, PED_H + 0.28, 0));
@@ -406,9 +429,17 @@ function flickOf(e: PointerEvent): Flick | null {
     power: Math.max(0.9, Math.min(1.45, 0.9 + (up - 0.6) * 0.3)),
   };
 }
+/** 2 本目の指（蓋の穴を押さえている指） */
+let holePointer: number | null = null;
+function pressHole(on: boolean) {
+  const was = bench.holePressed;
+  bench.pressHole(on);
+  if (bench.holePressed && !was) storage.holeTaught = storage.holeTaught + 1;
+}
 /** 手を離す。判定したときは、指が画面に残っていても次の急須を持たない */
 function endHold() {
   holdPointer = null;
+  holePointer = null;
   down = null;
   bench.release();
 }
@@ -418,7 +449,15 @@ function endHold() {
   surface.addEventListener('pointerdown', (e) => {
     coach.hide();
     lastTouchAt = performance.now();
-    if (down) return;
+    if (down) {
+      // 急須を持っているときの 2 本目の指：蓋の穴を押さえる
+      if (holdPointer !== null && holePointer === null && e.pointerId !== down.id) {
+        holePointer = e.pointerId;
+        surface.setPointerCapture(e.pointerId);
+        pressHole(true);
+      }
+      return;
+    }
     down = { id: e.pointerId, x: e.clientX, y: e.clientY };
     trail = [{ t: e.timeStamp, x: e.clientX, y: e.clientY }];
     surface.setPointerCapture(e.pointerId);
@@ -438,6 +477,11 @@ function endHold() {
   });
   const up = (e: PointerEvent) => {
     lastTouchAt = performance.now();
+    if (e.pointerId === holePointer) {
+      holePointer = null;
+      pressHole(false);
+      return;
+    }
     if (!down || e.pointerId !== down.id) return;
     const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y);
     const flick = e.type === 'pointerup' && mode === 'playing' ? flickOf(e) : null;
@@ -477,6 +521,11 @@ window.addEventListener('keydown', (e) => {
 
 window.addEventListener('keyup', (e) => {
   if (['ArrowUp', 'KeyW', 'KeyI'].includes(e.code)) bench.pourByKey(false);
+  if (e.key === 'Shift') pressHole(false);
+});
+// PC：Shift を押している間、蓋の穴を押さえる
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Shift' && !e.repeat) pressHole(true);
 });
 
 $('#btn-start').addEventListener('click', () => void startGame());
@@ -525,6 +574,7 @@ stage.onUpdate(() => {
   const dt = (now - lastFrame) / 1000;
   lastFrame = now;
   hud.update(dt);
+  updateHoleFinger();
   if (mode !== 'playing') coach.hide();
   else if (!coach.shown && !down && !bench.holding && bench.current) {
     // しばらく割る・出荷がなく、画面にも触れていなければ、指で操作を見せる

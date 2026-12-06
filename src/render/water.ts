@@ -190,6 +190,10 @@ export class Water {
   private gate = true;
   private gateLeft = 0;
   private pouredFor = 0;
+  /** 蓋の穴を押さえたときの水の出る割合（1 = ふつう、0 = 止まった） */
+  private seal = 1;
+  /** 傾きから決まる注ぐ量（穴を押さえる前）。案内を出すため */
+  tiltFlow = 0;
   /** 粗さ（音のため）：いまの筋の乱れ */
   rough = 0;
   flow = 0;
@@ -360,10 +364,19 @@ export class Water {
    * 毎フレーム。flow は 0〜1 の注ぐ量（急須の傾きから決まる）。
    * 急須の位置・向きは model.spin の行列から読む
    */
-  update(dt: number, flow: number) {
+  update(dt: number, tiltFlow: number, holePressed = false) {
     this.t += dt;
     const model = this.model;
     const k = this.kyusu;
+    // 蓋の穴を押さえると、良い急須はピタッと止まる。蓋の合わせが悪いと、すき間から空気が入って止まらない
+    const leak = k?.cues.leak ?? 0;
+    const leaking = holePressed && leak >= 0.3;
+    const sealTarget = holePressed ? (leaking ? 0.25 + leak * 0.35 : 0) : 1;
+    const tau = !holePressed ? 0.08 : leaking ? 0.12 : leak > 0 ? 0.5 : 0.035;
+    if (dt > 0) this.seal += (sealTarget - this.seal) * (1 - Math.exp(-dt / tau));
+    if (sealTarget === 0 && this.seal < 0.05) this.seal = 0;
+    this.tiltFlow = tiltFlow;
+    const flow = tiltFlow * this.seal;
     const _tip = new THREE.Vector3();
     const _prev = new THREE.Vector3();
     const dir = new THREE.Vector3();
@@ -392,19 +405,21 @@ export class Water {
       }
       const v = dir.clone().multiplyScalar(speed);
       // 乱れ
-      const s = c.stream;
+      // 漏れているときは、空気が入ってごぼごぼ途切れる
+      const s = leaking ? Math.max(c.stream, leak * 0.8) : c.stream;
+      const kind = leaking ? 'sputter' : c.streamKind;
       const side = new THREE.Vector3(0, 0, 1);
       const upv = new THREE.Vector3().crossVectors(side, dir).normalize();
       let gap = false;
       let emitFlow = flow;
-      if (s > 0 && c.streamKind === 'twist') {
+      if (s > 0 && kind === 'twist') {
         const w = 42;
         // 正面から見て分かるよう、主に画面の中の向き（upv）に揺らす
         v.addScaledVector(upv, Math.sin(this.t * w) * s * 0.75 * speed);
         v.addScaledVector(side, Math.cos(this.t * w) * s * 0.2 * speed);
         r *= 1 + 0.35 * s * Math.sin(this.t * w * 0.5);
         this.rough = s * 0.5;
-      } else if (s > 0 && c.streamKind === 'sputter') {
+      } else if (s > 0 && kind === 'sputter') {
         this.gateLeft -= dt;
         if (this.gateLeft <= 0) {
           this.gate = !this.gate;
@@ -419,7 +434,7 @@ export class Water {
         this.rough = s;
       } else if (s > 0) this.rough = s * 0.35;
       const main = this.streams[0]!;
-      const split = s > 0 && c.streamKind === 'split';
+      const split = s > 0 && kind === 'split';
       if (emitFlow > 0) {
         if (split) {
           // 二股：遠くへ飛ぶ筋と、手前に落ちる筋に分かれる（正面から見て 2 本に見える向き）
