@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { MAT_COUNT, TriBuckets, buildPieces, cellCenters, type Surface } from './geometry';
 import type { KyusuModel } from './kyusu-mesh';
-import { PED_H, PED_R } from './stage';
+import { PED_H, PED_R, WALL_Z } from './stage';
 
 const GRAVITY = 21;
 const RESTITUTION = 0.32;
@@ -161,12 +161,17 @@ class Debris {
     scene.add(this.dust);
   }
 
-  burst(at: THREE.Vector3, colors: THREE.Color[], count: number, power: number) {
+  /** fromWall：壁に当たって割れた（欠片は手前へ跳ね返る） */
+  burst(at: THREE.Vector3, colors: THREE.Color[], count: number, power: number, fromWall = false) {
     for (let n = 0; n < count; n++) {
       const i = this.cursor;
       this.cursor = (this.cursor + 1) % this.N;
       this.pos[i]!.copy(at).add(new THREE.Vector3((Math.random() - 0.5) * 0.3, (Math.random() - 0.3) * 0.3, (Math.random() - 0.5) * 0.3));
-      const dir = new THREE.Vector3(Math.random() - 0.5, Math.random() * 0.9 + 0.1, Math.random() - 0.7).normalize();
+      const dir = new THREE.Vector3(
+        (Math.random() - 0.5) * (fromWall ? 1.6 : 1),
+        Math.random() * 0.9 + 0.1,
+        fromWall ? Math.random() * 0.6 : Math.random() - 0.7,
+      ).normalize();
       this.vel[i]!.copy(dir).multiplyScalar((1.5 + Math.random() * 4.5) * power);
       this.spin[i]!.set(Math.random() * 30, Math.random() * 30, Math.random() * 30);
       this.alive[i] = true;
@@ -199,6 +204,10 @@ class Debris {
       const v = this.vel[i]!;
       v.y -= GRAVITY * dt;
       p.addScaledVector(v, dt);
+      if (p.z < WALL_Z + 0.012) {
+        p.z = WALL_Z + 0.012;
+        if (v.z < 0) v.z *= -0.35;
+      }
       const f = floorAt(p.x, p.z) + 0.01;
       if (p.y < f) {
         p.y = f;
@@ -244,6 +253,8 @@ export interface ShatterOptions {
   /** 叩いた向き（world、急須へ向かう向き） */
   dir: THREE.Vector3;
   power: number;
+  /** 壁に当たって割れたときの壁の向き。破片は壁に沿って広がり、手前へは少しだけ飛ぶ */
+  wallNormal?: THREE.Vector3;
 }
 
 export class ShardWorld {
@@ -318,7 +329,9 @@ export class ShardWorld {
       const size = geo.boundingSphere!.radius;
       const rel = worldPos.clone().sub(o.impact);
       const dist = rel.length();
-      const out = rel.clone().setY(rel.y * 0.4).normalize();
+      const out = rel.clone().setY(rel.y * 0.4);
+      if (o.wallNormal) out.addScaledVector(o.wallNormal, -0.7 * out.dot(o.wallNormal));
+      out.normalize();
       const speed = ((3.4 + Math.random() * 3) * o.power) / (0.5 + dist * 1.1);
       const vel = out
         .multiplyScalar(speed)
@@ -359,7 +372,7 @@ export class ShardWorld {
     const clay = model.materials[1] as THREE.MeshStandardMaterial;
     const base = new THREE.Color(model.kyusu.look.color).convertSRGBToLinear();
     const dim = base.clone().multiplyScalar(0.7);
-    this.debris.burst(o.impact, [clay.color, dim, clay.color.clone().multiplyScalar(0.75), base], 28 + Math.floor(o.power * 18), o.power);
+    this.debris.burst(o.impact, [clay.color, dim, clay.color.clone().multiplyScalar(0.75), base], 28 + Math.floor(o.power * 18), o.power, !!o.wallNormal);
 
     this.breakages.push({ shards, materials: model.materials, age: 0, disposeMaterials: model.disposeMaterials });
     if (import.meta.env.DEV) devPerf('shatter', performance.now() - t0, shards.length);
@@ -411,6 +424,21 @@ export class ShardWorld {
       if (vn < 0) {
         s.vel.x -= (1 + RESTITUTION) * vn * nx;
         s.vel.z -= (1 + RESTITUTION) * vn * nz;
+      }
+    }
+
+    // 奥の壁にめり込んだら手前へ押し出し、跳ね返す
+    let wallPen = 0;
+    for (const sp of s.support) {
+      _p.copy(sp).applyQuaternion(m.quaternion).add(m.position);
+      wallPen = Math.max(wallPen, WALL_Z - _p.z);
+    }
+    if (wallPen > 0) {
+      m.position.z += wallPen;
+      if (s.vel.z < 0) {
+        s.vel.z *= -RESTITUTION;
+        s.vel.x *= 0.8;
+        s.ang.multiplyScalar(0.8);
       }
     }
 

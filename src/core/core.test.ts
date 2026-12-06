@@ -75,6 +75,42 @@ describe('急須の生成', () => {
     expect(firstRush).toBeLessThanOrEqual(14);
   });
 
+  it('水切れ・水の出の不良は、見た目に出ず、注いだときの手がかりだけを持つ', () => {
+    let seen = 0;
+    for (let i = 0; i < 4000; i++) {
+      const k = kyusuAt('pour', i);
+      if (k.defect === 'mizukire' || k.defect === 'dashi') {
+        seen++;
+        expect(k.rush).toBe(false);
+        expect(k.cues.crack || k.cues.lidTilt !== 0 || k.cues.warp > 0 || k.cues.chip).toBe(false);
+        if (k.defect === 'mizukire') expect(k.cues.drip).toBeGreaterThanOrEqual(0.55);
+        else expect(k.cues.stream).toBeGreaterThanOrEqual(0.55);
+      }
+      // 良い急須のまぎらわしい手がかりは、不良よりはっきり弱い
+      if (k.grade !== 'defect') {
+        expect(k.cues.drip).toBeLessThan(0.3);
+        expect(k.cues.stream).toBeLessThan(0.3);
+      }
+    }
+    expect(seen).toBeGreaterThan(100);
+  });
+
+  it('名品以上は、ほとんど水の筋がきらめく', () => {
+    let rare = 0;
+    let fine = 0;
+    for (let s = 0; s < 200 && rare < 200; s++) {
+      for (let i = 0; i < 300; i++) {
+        const k = kyusuAt(`fine${s}`, i);
+        if (k.grade === 'meihin' || k.grade === 'kokuho') {
+          rare++;
+          if (k.cues.fineStream) fine++;
+        }
+        if (k.grade === 'defect') expect(k.cues.fineStream).toBe(false);
+      }
+    }
+    expect(fine / rare).toBeGreaterThan(0.8);
+  });
+
   it('札の呼び名', () => {
     expect(kyusuLabel(kyusuAt('x', 0))).toMatch(/急須$/);
   });
@@ -171,14 +207,21 @@ describe('釣り合い（手がかりを見る価値があるか）', () => {
   const shipSpam = play(() => 'ship', 220);
   const soundOnly = play((k) => (k.rush || k.cues.dull ? 'smash' : 'ship'), 100);
   const readCues = play((k) => (k.rush || k.cues.dull || looksBad(k) ? 'smash' : 'ship'), 45);
+  // 見た目と音で怪しくないものだけ注いで確かめる（注ぐと 1 個 2 秒ほどかかる。平均 1.6 秒として 37 個）
+  const pourBad = (k: Kyusu) => k.cues.drip > 0.45 || k.cues.stream > 0.45;
+  const readAndPour = play((k) => (k.rush || k.cues.dull || looksBad(k) || pourBad(k) ? 'smash' : 'ship'), 37);
   const perfect = play((k) => (k.grade === 'defect' ? 'smash' : 'ship'), 45);
 
   it('見ずに連打してもほとんど稼げず、手がかりを読むほど稼げる', () => {
-    console.info('平均点', { smashSpam, shipSpam, soundOnly, readCues, perfect });
+    console.info('平均点', { smashSpam, shipSpam, soundOnly, readCues, readAndPour, perfect });
     // 割る連打は B品の山（割り放題）の分だけ少し残る。読む遊び方の 1/5 未満ならよい
     expect(smashSpam).toBeLessThan(readCues / 5);
     expect(shipSpam).toBeLessThan(0);
     expect(readCues).toBeGreaterThan(100_000);
     expect(perfect).toBeGreaterThan(readCues);
+  });
+
+  it('注いで確かめると、見て聞くだけより稼げる', () => {
+    expect(readAndPour).toBeGreaterThan(readCues);
   });
 });

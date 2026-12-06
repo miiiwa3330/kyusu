@@ -3,7 +3,7 @@ import { isRushStart, kyusuAt, type Kyusu } from '../core/kyusu';
 import { applyDecision, newRunState, type Action, type Decision, type RunState, type StepResult } from '../core/run';
 import { ENTER_MS, ROUND_MS, RUSH_ENTER_MS } from '../core/rules';
 
-/** 割るとき、槌が当たってから次の急須を入れ始めるまで（ms）。速く感じる長さに抑える */
+/** 割ると決めて（投げて）から次の急須を入れ始めるまで（ms）。速く感じる長さに抑える */
 export const SMASH_GAP_MS = 90;
 export const RUSH_SMASH_GAP_MS = 30;
 

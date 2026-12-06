@@ -42,6 +42,8 @@ export interface KyusuModel {
   materials: THREE.Material[];
   height: number;
   radius: number;
+  /** 注ぎ口の中心線（spin の中の座標。根元 → 先）と太さ。水の出る位置と、雫が伝う道 */
+  spout: { pts: THREE.Vector3[]; radii: number[] };
   /** 部品の形と材質を捨てる（割ったあと・出荷したあと） */
   disposeIntact(): void;
   disposeMaterials(): void;
@@ -161,6 +163,7 @@ export function buildKyusuModel(k: Kyusu): KyusuModel {
   }
 
   const rigid: THREE.Mesh[] = [knob];
+  let spout: KyusuModel['spout'] = { pts: [], radii: [] };
 
   // 注ぎ口（+x 向き）。2 つに分けて作り、割れたら別々の破片になる
   {
@@ -182,6 +185,7 @@ export function buildKyusuModel(k: Kyusu): KyusuModel {
     const a = tube(pts.slice(0, half + 1), radii.slice(0, half + 1), { radial: 14, mat: MAT_GLAZE, uv: PLAIN_UV, hollow: 0.014, capStart: true, capEnd: true });
     const b = tube(pts.slice(half), radii.slice(half), { radial: 14, mat: MAT_GLAZE, uv: PLAIN_UV, hollow: 0.014, capStart: true, jagEnd: jag });
     rigid.push(add(a.toGeometry()), add(b.toGeometry()));
+    spout = { pts, radii };
   }
 
   // 取っ手
@@ -254,6 +258,7 @@ export function buildKyusuModel(k: Kyusu): KyusuModel {
     materials,
     height: H,
     radius: rMax,
+    spout,
     disposeIntact,
     disposeMaterials,
   };

@@ -32,6 +32,13 @@ const shot = async (name) => {
   console.log('shot', name);
 };
 const wait = (ms) => page.waitForTimeout(ms);
+// 割る：急須を持って、上（奥）へ払って離す
+const flick = async (dx = 0) => {
+  await page.mouse.move(195, 470);
+  await page.mouse.down();
+  await page.mouse.move(195 + dx, 300, { steps: 5 });
+  await page.mouse.up();
+};
 
 await page.goto(url, { waitUntil: 'networkidle' });
 await wait(1500);
@@ -43,16 +50,16 @@ await shot('02-countdown');
 await wait(1600);
 await shot('03-playing');
 
-// 割る：槌が当たる前後と、破片が落ちるところ。撮る間は 3D の時間を止める（撮影に 100ms ほどかかるため）
+// 割る：投げて壁に当たる前後と、破片が落ちるところ。撮る間は 3D の時間を止める（撮影に 100ms ほどかかるため）
 const frozen = async (name, afterMs) => {
   await wait(afterMs);
   await page.evaluate(() => (window.__kyusu.stage.paused = true));
   await shot(name);
   await page.evaluate(() => (window.__kyusu.stage.paused = false));
 };
-await page.dispatchEvent('#btn-smash', 'pointerdown');
-await frozen('04-smash-swing', 25);
-await frozen('05-smash-hit', 50);
+await flick();
+await frozen('04-smash-throw', 60);
+await frozen('05-smash-hit', 120);
 await frozen('06-smash-fly', 250);
 await wait(500);
 
@@ -68,7 +75,8 @@ await shot('08-ship');
 
 // しばらく交互に判定して、山と札を見る
 for (let i = 0; i < 14; i++) {
-  await page.dispatchEvent(i % 3 === 0 ? '#btn-ship' : '#btn-smash', 'pointerdown');
+  if (i % 3 === 0) await page.dispatchEvent('#btn-ship', 'pointerdown');
+  else await flick(((i % 5) - 2) * 40);
   await wait(260);
 }
 await wait(1200);
@@ -80,8 +88,8 @@ if (full) {
   while (Date.now() < until) {
     const playing = await page.evaluate(() => !document.querySelector('#controls')?.hasAttribute('hidden'));
     if (!playing) break;
-    await page.dispatchEvent('#btn-smash', 'pointerdown');
-    await wait(230);
+    await flick(((Date.now() >> 8) % 5 - 2) * 40);
+    await wait(200);
   }
   await wait(3500);
   await shot('10-result');

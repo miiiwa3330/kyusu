@@ -5,9 +5,9 @@
     <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no" />
     <meta name="theme-color" content="#14100c" />
     <title>急須鑑定 ─ 割るか、出すか。</title>
-    <meta name="description" content="次々に来る急須を叩いて鑑定し、不良品は叩き割る。60秒の検品ゲーム。" />
+    <meta name="description" content="次々に来る急須を叩いて、注いで鑑定し、不良品は壁へ投げて割る。60秒の検品ゲーム。" />
     <meta property="og:title" content="急須鑑定 ─ 割るか、出すか。" />
-    <meta property="og:description" content="次々に来る急須を叩いて鑑定し、不良品は叩き割る。60秒の検品ゲーム。" />
+    <meta property="og:description" content="次々に来る急須を叩いて、注いで鑑定し、不良品は壁へ投げて割る。60秒の検品ゲーム。" />
     <meta property="og:type" content="website" />
     <meta property="og:image" content="/og.png" />
     <meta name="twitter:card" content="summary_large_image" />
@@ -43,12 +43,12 @@
       <div id="bubble"></div>
 
       <footer id="controls" hidden>
-        <p id="hint">急須をタップすると、叩いて音を聞ける</p>
+        <p id="hint">タップで叩く・右へ傾けて注ぐ・上へ払って投げ割る</p>
         <div class="buttons">
-          <button id="btn-smash" class="act smash" type="button">
-            <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M8 13l12-7 6 10-12 7z" /><path d="M19 19l4-2 16 25-4 2z" /></svg>
-            <span>割る</span>
-          </button>
+          <div id="throw-guide" class="act throw" aria-hidden="true">
+            <svg viewBox="0 0 48 48"><path d="M24 6l12 14h-8v20h-8V20h-8z" /></svg>
+            <span>割る<small>急須を奥へ投げる</small></span>
+          </div>
           <button id="btn-ship" class="act ship" type="button">
             <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M6 16l18-9 18 9v18L24 43 6 34z" /><path d="M6 16l18 9 18-9M24 25v18" fill="none" /></svg>
             <span>出荷</span>
@@ -64,9 +64,10 @@
         </div>
         <div class="title-body">
           <ul class="rules">
-            <li><b class="shu">割る</b><span>不良品は叩き割る<small>良品を割ると、もったいない</small></span></li>
+            <li><b class="shu">割る</b><span>不良品は、上へ払って奥の壁へ投げつける<small>良品を割ると、もったいない</small></span></li>
             <li><b class="ai">出荷</b><span>良品は出荷して売上に<small>不良品を出すと、クレーム</small></span></li>
             <li><b class="paper">叩く</b><span>急須をタップして音を聞く<small>澄んだ音か、鈍い音か</small></span></li>
+            <li><b class="mizu">注ぐ</b><span>指で持って、右へ傾ける<small>水がすっと切れるか、まっすぐ出るか</small></span></li>
           </ul>
           <p class="lead">60秒で、いくら稼げるか。<br />まれに名品・国宝級がまぎれている。</p>
           <button id="btn-start" class="primary" type="button">はじめる</button>

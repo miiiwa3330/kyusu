@@ -5,6 +5,8 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 /** 検品台（ろくろ台）の半径と高さ。急須はこの上に立つ */
 export const PED_R = 0.64;
 export const PED_H = 0.36;
+/** 奥の壁の位置（z）。割るときは急須をここへ投げつける */
+export const WALL_Z = -1.3;
 
 /** 急須（取っ手・注ぎ口込み）が横いっぱいに入る幅 */
 const FIT_WIDTH = 2.3;
@@ -65,6 +67,48 @@ function woodTexture(): THREE.CanvasTexture {
   return t;
 }
 
+/** 奥の壁：暗い土壁（藁すさの混じった塗り壁） */
+function plasterTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = c.height = 512;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#4a3d31';
+  ctx.fillRect(0, 0, 512, 512);
+  const img = ctx.getImageData(0, 0, 512, 512);
+  for (let i = 0; i < img.data.length; i += 4) {
+    const n = (Math.random() - 0.5) * 26;
+    img.data[i] = img.data[i]! + n;
+    img.data[i + 1] = img.data[i + 1]! + n * 0.9;
+    img.data[i + 2] = img.data[i + 2]! + n * 0.8;
+  }
+  ctx.putImageData(img, 0, 0);
+  // 塗りむら
+  for (let i = 0; i < 40; i++) {
+    ctx.fillStyle = `rgba(${Math.random() < 0.5 ? '20,14,8' : '110,90,70'},${0.04 + Math.random() * 0.05})`;
+    ctx.beginPath();
+    ctx.ellipse(Math.random() * 512, Math.random() * 512, 30 + Math.random() * 90, 20 + Math.random() * 60, Math.random() * 3, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // 藁すさ
+  for (let i = 0; i < 260; i++) {
+    const x = Math.random() * 512;
+    const y = Math.random() * 512;
+    const a = Math.random() * Math.PI;
+    const l = 3 + Math.random() * 9;
+    ctx.strokeStyle = `rgba(${170 + Math.random() * 40},${140 + Math.random() * 30},${80 + Math.random() * 30},${0.25 + Math.random() * 0.3})`;
+    ctx.lineWidth = 0.8;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + Math.cos(a) * l, y + Math.sin(a) * l);
+    ctx.stroke();
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.repeat.set(4, 2);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
 export class Stage {
   readonly renderer: THREE.WebGLRenderer;
   readonly scene = new THREE.Scene();
@@ -89,6 +133,8 @@ export class Stage {
   private slowTime = 0;
   private sampleTime = 0;
   private sampleFrames = 0;
+  private raycaster = new THREE.Raycaster();
+  private plane = new THREE.Plane();
 
   constructor(private host: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
@@ -133,6 +179,22 @@ export class Stage {
     floor.rotation.x = -Math.PI / 2;
     floor.receiveShadow = true;
     scene.add(floor);
+
+    // 奥の壁と、下の腰板
+    const wall = new THREE.Mesh(
+      new THREE.PlaneGeometry(14, 6),
+      new THREE.MeshStandardMaterial({ map: plasterTexture(), roughness: 0.95, metalness: 0 }),
+    );
+    wall.position.set(0, 3, WALL_Z);
+    wall.receiveShadow = true;
+    scene.add(wall);
+    const skirting = new THREE.Mesh(
+      new THREE.BoxGeometry(14, 0.32, 0.05),
+      new THREE.MeshStandardMaterial({ map: woodTexture(), color: 0x6a5240, roughness: 0.7 }),
+    );
+    skirting.position.set(0, 0.16, WALL_Z + 0.025);
+    skirting.receiveShadow = true;
+    scene.add(skirting);
 
     // 検品台：木の胴と、少し明るい天板
     this.pedestal = new THREE.Group();
@@ -201,6 +263,15 @@ export class Stage {
 
   shake(amount: number) {
     this.shakeAmp = Math.max(this.shakeAmp, amount);
+  }
+
+  /** 画面の点（clientX/Y）を、奥行き z の縦の面の上の 3D の点にする（急須を指で持つため） */
+  pointerToWorld(clientX: number, clientY: number, z = 0, out = new THREE.Vector3()): THREE.Vector3 | null {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const ndc = new THREE.Vector2(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
+    this.raycaster.setFromCamera(ndc, this.camera);
+    this.plane.set(new THREE.Vector3(0, 0, 1), -z);
+    return this.raycaster.ray.intersectPlane(this.plane, out);
   }
 
   /** いまの絵を画像にする（共有の画像に使う） */

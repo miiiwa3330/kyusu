@@ -2,11 +2,13 @@
 import { createRng } from './rng';
 import {
   DEFECTS,
+  FINE_STREAM,
   GOOD_DULL,
   GRADES,
   GRADE_BY_ID,
   KILN_SPOTS,
   MAX_ACTIONS,
+  POUR,
   RUSH,
   SPARKLE,
   type DefectId,
@@ -187,7 +189,21 @@ export interface KyusuCues {
   spots: boolean;
   /** きらめき（良い品の気配） */
   sparkle: boolean;
+  /** 注ぎ終わりの雫の垂れ方（0 = すっと切れる、1 = 注ぎ口を伝ってぽたぽた垂れる） */
+  drip: number;
+  /** 水の筋の乱れ（0 = まっすぐ 1 本、1 = 大きく乱れる） */
+  stream: number;
+  /** 乱れ方：二股に割れる・ねじれる・ごぼごぼ途切れる */
+  streamKind: StreamKind;
+  /** 水の筋が特に細くまっすぐで、きらめく（良い品の気配） */
+  fineStream: boolean;
 }
+
+export type StreamKind = 'split' | 'twist' | 'sputter';
+const STREAM_KINDS: readonly StreamKind[] = ['split', 'twist', 'sputter'];
+
+// 割り放題は「見れば分かる」不良だけにする
+const VISIBLE_DEFECTS = DEFECTS.filter((d) => d.visible > 0);
 
 export interface Kyusu {
   index: number;
@@ -262,9 +278,21 @@ export function kyusuAt(seed: string, index: number): Kyusu {
   const value = grade.max > 0 ? Math.round(rng.range(grade.min, grade.max) / 100) * 100 : 0;
 
   let defect: DefectId | null = null;
-  const cues: KyusuCues = { crack: false, lidTilt: 0, warp: 0, chip: false, dull: false, spots: false, sparkle: false };
+  const cues: KyusuCues = {
+    crack: false,
+    lidTilt: 0,
+    warp: 0,
+    chip: false,
+    dull: false,
+    spots: false,
+    sparkle: false,
+    drip: 0,
+    stream: 0,
+    streamKind: 'split',
+    fineStream: false,
+  };
   if (grade.id === 'defect') {
-    const rule = rng.weighted(DEFECTS);
+    const rule = rng.weighted(rush ? VISIBLE_DEFECTS : DEFECTS);
     defect = rule.id;
     const visible = rng.chance(rule.visible) || rush;
     cues.dull = rng.chance(rule.dull);
@@ -295,6 +323,18 @@ export function kyusuAt(seed: string, index: number): Kyusu {
   };
 
   const mei = grade.id === 'ippin' || grade.id === 'meihin' || grade.id === 'kokuho' ? rng.pick(MEI) : null;
+
+  // 注いだときの手がかり（ほかの手がかりのあとに引く。形や色の出方を変えないため）
+  cues.streamKind = rng.pick(STREAM_KINDS);
+  const goodRange = () => rng.range(POUR.goodRange[0], POUR.goodRange[1]);
+  if (defect === 'mizukire') cues.drip = rng.range(POUR.defect[0], POUR.defect[1]);
+  else if (rng.chance(POUR.goodDrip)) cues.drip = goodRange();
+  cues.fineStream = rng.chance(FINE_STREAM[grade.id]);
+  if (defect === 'dashi') cues.stream = rng.range(POUR.defect[0], POUR.defect[1]);
+  else if (defect === 'kake') {
+    cues.stream = rng.range(POUR.kakeStream[0], POUR.kakeStream[1]);
+    cues.streamKind = 'split';
+  } else if (!cues.fineStream && rng.chance(POUR.goodStream)) cues.stream = goodRange();
 
   return { index, rush, kiln: kiln.id, clayName: clay.name, grade: grade.id, value, defect, cues, look, mei };
 }

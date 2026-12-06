@@ -32,6 +32,9 @@ const hud = new Hud();
 
 sfx.setMuted(storage.muted);
 bench.onImpact = (e) => sfx.bounce(e.speed, e.size, e.x);
+bench.onPour = (flow, rough) => sfx.pour(flow, rough);
+bench.onDrip = (size) => sfx.drip(size);
+bench.onPutDown = () => sfx.land(false);
 
 type Mode = 'title' | 'countdown' | 'playing' | 'result';
 let mode: Mode = 'title';
@@ -130,10 +133,15 @@ function onDecided(r: StepResult) {
   const grade = GRADE_BY_ID[k.grade];
   if (r.decision === 'smash') {
     const rare = isRare(k);
-    const power = k.rush ? 1.15 : rare ? 1.7 : r.combo >= 10 ? 1.15 : 1;
+    const flick = throwAim;
+    throwAim = null;
+    const base = k.rush ? 1.15 : rare ? 1.7 : r.combo >= 10 ? 1.15 : 1;
+    // 強く払うほど激しく割れる
+    const power = Math.min(1.9, base * (flick?.power ?? 1));
     bench.smash({
       power,
       fast: k.rush,
+      aim: flick ?? undefined,
       onHit: () => {
         sfx.smash(soundKind(k), power);
         stage.hitStop(rare ? 110 : k.rush ? 25 : 50);
@@ -330,9 +338,18 @@ async function openShare() {
 // ───── 入力 ─────
 function decide(d: 'smash' | 'ship') {
   if (mode !== 'playing' || !session) return;
-  const btn = $(d === 'smash' ? '#btn-smash' : '#btn-ship');
-  btn.classList.add('pressed');
-  setTimeout(() => btn.classList.remove('pressed'), 90);
+  // 持っている急須は、その場で手を離して判定する
+  endHold();
+  if (d === 'ship') {
+    const btn = $('#btn-ship');
+    btn.classList.add('pressed');
+    setTimeout(() => btn.classList.remove('pressed'), 90);
+  } else {
+    const g = $('#throw-guide');
+    g.classList.remove('flick');
+    void g.offsetWidth;
+    g.classList.add('flick');
+  }
   session.decide(d);
 }
 
@@ -347,38 +364,86 @@ function tapKyusu() {
   hud.onomatopoeia(k.cues.dull);
 }
 
-for (const [sel, d] of [
-  ['#btn-smash', 'smash'],
-  ['#btn-ship', 'ship'],
-] as const) {
-  $(sel).addEventListener('pointerdown', (e) => {
-    e.preventDefault();
-    sfx.unlock();
-    decide(d);
-  });
-}
+$('#btn-ship').addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  sfx.unlock();
+  decide('ship');
+});
 
-// 画面：タップで叩く、横や縦に払うと判定（右・上 = 出荷、左・下 = 割る）
+// 画面：タップで叩く。指を置いたまま動かすと急須を持ち、注ぎ口の側（右）へ押すと傾いて注げる。
+// 上（奥）へ勢いよく払って離すと、奥の壁へ投げて割る
+let holdPointer: number | null = null;
+let down: { id: number; x: number; y: number } | null = null;
+/** 直近の指の動き（払った速さを測る） */
+let trail: { t: number; x: number; y: number }[] = [];
+/** 投げた向きと強さ（割る演出に渡す） */
+let throwAim: { x: number; y: number; power: number } | null = null;
+/** 投げたと見なす速さ（px/ms、上向き）と、動かした長さ（px） */
+const THROW_SPEED = 0.6;
+const THROW_DIST = 40;
+
+function flickOf(e: PointerEvent): { x: number; y: number; power: number } | null {
+  if (!down) return null;
+  const now = e.timeStamp;
+  const recent = trail.filter((p) => now - p.t < 100);
+  const first = recent[0];
+  if (!first || now - first.t < 8) return null;
+  const vx = (e.clientX - first.x) / (now - first.t);
+  const vy = (e.clientY - first.y) / (now - first.t);
+  const up = -vy;
+  if (up < THROW_SPEED || down.y - e.clientY < THROW_DIST || up < Math.abs(vx) * 0.8) return null;
+  return {
+    x: Math.max(-1, Math.min(1, vx / up)),
+    y: Math.max(-1, Math.min(1, (up - 1.2) / 1.2)),
+    power: Math.max(0.9, Math.min(1.45, 0.9 + (up - 0.6) * 0.3)),
+  };
+}
+/** 手を離す。判定したときは、指が画面に残っていても次の急須を持たない */
+function endHold() {
+  holdPointer = null;
+  down = null;
+  bench.release();
+}
 {
-  let down: { x: number; y: number; t: number } | null = null;
   const surface = $('#stage');
+  const canHold = () => mode === 'playing' || mode === 'title';
   surface.addEventListener('pointerdown', (e) => {
-    down = { x: e.clientX, y: e.clientY, t: performance.now() };
+    if (down) return;
+    down = { id: e.pointerId, x: e.clientX, y: e.clientY };
+    trail = [{ t: e.timeStamp, x: e.clientX, y: e.clientY }];
+    surface.setPointerCapture(e.pointerId);
   });
-  surface.addEventListener('pointerup', (e) => {
-    if (!down) return;
-    const dx = e.clientX - down.x;
-    const dy = e.clientY - down.y;
+  surface.addEventListener('pointermove', (e) => {
+    if (!down || e.pointerId !== down.id) return;
+    trail.push({ t: e.timeStamp, x: e.clientX, y: e.clientY });
+    if (trail.length > 12) trail.shift();
+    if (holdPointer === null) {
+      if (Math.hypot(e.clientX - down.x, e.clientY - down.y) < 10 || !canHold()) return;
+      sfx.unlock();
+      if (!bench.grab(down.x, down.y)) return;
+      holdPointer = e.pointerId;
+      if (mode === 'playing') $('#hint').style.opacity = '0';
+    }
+    if (holdPointer === e.pointerId) bench.drag(e.clientX, e.clientY);
+  });
+  const up = (e: PointerEvent) => {
+    if (!down || e.pointerId !== down.id) return;
+    const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y);
+    const flick = e.type === 'pointerup' && mode === 'playing' ? flickOf(e) : null;
     down = null;
-    const dist = Math.hypot(dx, dy);
-    if (dist < 14) {
-      tapKyusu();
+    if (flick && session?.current) {
+      throwAim = flick;
+      decide('smash');
       return;
     }
-    if (dist < 50 || mode !== 'playing') return;
-    if (Math.abs(dx) > Math.abs(dy)) decide(dx > 0 ? 'ship' : 'smash');
-    else decide(dy < 0 ? 'ship' : 'smash');
-  });
+    if (holdPointer === e.pointerId) {
+      endHold();
+      return;
+    }
+    if (e.type === 'pointerup' && moved < 14) tapKyusu();
+  };
+  surface.addEventListener('pointerup', up);
+  surface.addEventListener('pointercancel', up);
 }
 
 window.addEventListener('keydown', (e) => {
@@ -388,9 +453,17 @@ window.addEventListener('keydown', (e) => {
   else if (e.code === 'Space') {
     e.preventDefault();
     tapKyusu();
+  } else if (['ArrowUp', 'KeyW', 'KeyI'].includes(e.code) && (mode === 'playing' || mode === 'title')) {
+    e.preventDefault();
+    sfx.unlock();
+    bench.pourByKey(true);
   } else if (e.code === 'Enter' && (mode === 'title' || (mode === 'result' && $('#ranking').hidden && $('#share').hidden))) {
     void startGame();
   }
+});
+
+window.addEventListener('keyup', (e) => {
+  if (['ArrowUp', 'KeyW', 'KeyI'].includes(e.code)) bench.pourByKey(false);
 });
 
 $('#btn-start').addEventListener('click', () => void startGame());
@@ -449,7 +522,7 @@ stage.onUpdate(() => {
 // タイトルの急須は、ときどき入れ替える
 let holdTitle = false;
 setInterval(() => {
-  if (mode !== 'title' || !$('#ranking').hidden || holdTitle) return;
+  if (mode !== 'title' || !$('#ranking').hidden || holdTitle || bench.holding) return;
   bench.ship();
   setTimeout(() => mode === 'title' && presentTitleKyusu(), 260);
 }, 4200);

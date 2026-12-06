@@ -16,7 +16,10 @@ const browser = await chromium.launch({
 
 // 1) 割れる瞬間を撮る
 const game = await browser.newPage({ viewport: { width: 560, height: 630 }, deviceScaleFactor: 2 });
-await game.goto(url, { waitUntil: 'networkidle' });
+await game.goto(url, { waitUntil: 'load' });
+await game.waitForFunction(() => window.__kyusu, null, { timeout: 30000 });
+await game.waitForTimeout(2500);
+await game.waitForFunction(() => window.__kyusu, null, { timeout: 30000 });
 await game.evaluate(() => {
   document.querySelector('#title').hidden = true;
   document.querySelector('#mute').hidden = true;
@@ -33,8 +36,9 @@ const shot = await game.evaluate(async () => {
   stage.setViewShift(-20);
   bench.present(k, 10, 'slide');
   await new Promise((r) => setTimeout(r, 900));
-  bench.smash({ power: 1.1, fast: false });
-  await new Promise((r) => setTimeout(r, 135));
+  // 奥の壁へ投げつけて、当たった直後を撮る
+  const ms = bench.smash({ power: 1.3, fast: false, aim: { x: -0.2, y: 0.2 } });
+  await new Promise((r) => setTimeout(r, ms + 75));
   stage.paused = true;
   return stage.snapshot('image/png');
 });
@@ -53,6 +57,7 @@ await page.setContent(`<!doctype html><html><head>
   .t { font-family: 'Zen Antique'; font-size: 44px; color: #efe3c8; margin-top: 4px; }
   .d { font-size: 26px; color: #a89c88; font-weight: 700; margin-top: 30px; line-height: 1.6; }
   .tags { display: flex; gap: 12px; margin-top: 26px; }
+  .d { font-size: 24px; }
   .tags b { font-family: 'Zen Antique'; font-weight: 400; font-size: 30px; padding: 4px 18px; border-radius: 10px; }
 </style></head><body>
 <div class="pic"></div>
@@ -60,8 +65,8 @@ await page.setContent(`<!doctype html><html><head>
   <div class="k">窯元の検品場</div>
   <h1>急須鑑定</h1>
   <div class="t">割るか、出すか。</div>
-  <div class="d">次々に来る急須を叩いて鑑定し、<br>不良品は叩き割る。60秒の検品ゲーム。</div>
-  <div class="tags"><b style="background:#d0402a">割る</b><b style="background:#2f5487">出荷</b><b style="background:#efe3c8;color:#2b2018">叩く</b></div>
+  <div class="d">次々に来る急須を叩いて、注いで鑑定し、<br>不良品は壁へ投げて割る。60秒の検品ゲーム。</div>
+  <div class="tags"><b style="background:#d0402a">割る</b><b style="background:#2f5487">出荷</b><b style="background:#efe3c8;color:#2b2018">叩く</b><b style="box-shadow:inset 0 0 0 2px #a9d4f0;color:#a9d4f0">注ぐ</b></div>
 </div>
 </body></html>`);
 await page.evaluate(() => document.fonts.ready);

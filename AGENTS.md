@@ -149,7 +149,7 @@ Node 22 以上。`npm install` してから使う。
 | テスト | `npm test` |
 | 型の確認 | `npm run check` |
 | 本番ビルド | `npm run build` |
-| スマホ幅の画面を撮って確かめる | `npm run shots`（開発サーバーを立ち上げてから。手元の Chrome を使う。画像は `tools/shots/out/`〔コミットしない〕。産地・取っ手・手がかりの一覧は `node tools/shots/gallery.mjs`） |
+| スマホ幅の画面を撮って確かめる | `npm run shots`（開発サーバーを立ち上げてから。手元の Chrome を使う。画像は `tools/shots/out/`〔コミットしない〕。産地・取っ手・手がかりの一覧は `node tools/shots/gallery.mjs`、注ぐ様子の一覧は `node tools/shots/pour.mjs`） |
 | OGP 画像とホーム画面のアイコンを作り直す | `npm run og`（開発サーバーを立ち上げてから。`public/og.png`・`public/apple-touch-icon.png` を上書きする） |
 | 本番へ出す | `npm run deploy`（**頼まれたときだけ**。手順は [`docs/tech/deploy.md`](docs/tech/deploy.md)） |
 
@@ -165,8 +165,8 @@ src/
   core/             純粋なロジック（ブラウザと Worker で共有）：乱数（rng）・数の正本（rules）・急須の生成（kyusu）・
                     点数と検算（run）。テストは隣に *.test.ts
   game/             1 回の遊びの進行（時間・入力・コンボ・ラッシュ）。描画と音には「出来事」を渡すだけ
-  render/           three.js：場面（scene）・急須の形（kyusu-mesh）・急須の模様（texture）・割れ方（shatter）・
-                    破片の山（pile）・槌（hammer）・画面の揺れ（shake）
+  render/           three.js：舞台と奥の壁（stage）・急須の形（kyusu-mesh）・急須の模様（texture）・割れ方と破片の山（shatter）・
+                    検品台の動き〔持つ・注ぐ・壁へ投げる・壁の跡〕（bench）・注いだ水（water）
   audio/            効果音の合成（sfx）
   ui/               DOM の画面：タイトル・遊ぶ画面の表示・鑑定札・結果・ランキング・共有画像
   lib/              API の呼び出し・端末への保存

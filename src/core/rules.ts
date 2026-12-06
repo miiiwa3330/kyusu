@@ -58,7 +58,7 @@ export function comboMultiplier(combo: number): number {
   return mul;
 }
 
-export type DefectId = 'hibi' | 'futa' | 'yugami' | 'kake';
+export type DefectId = 'hibi' | 'futa' | 'yugami' | 'kake' | 'mizukire' | 'dashi';
 
 export interface DefectRule {
   id: DefectId;
@@ -70,13 +70,43 @@ export interface DefectRule {
   dull: number;
 }
 
-/** 不良の種類と、手がかりの出やすさ。見た目にも音にも出ない不良がある（運） */
+/**
+ * 不良の種類と、手がかりの出やすさ。見た目にも音にも出ない不良がある（運）。
+ * 水切れ・水の出の不良は、見た目にも音にも出ず、注いだときだけ分かる（2026-12-07 オーナー決定）
+ */
 export const DEFECTS: readonly DefectRule[] = [
-  { id: 'hibi', name: 'ひび', weight: 40, visible: 0.45, dull: 0.9 },
-  { id: 'futa', name: '蓋の合わせ不良', weight: 20, visible: 0.75, dull: 0.25 },
-  { id: 'yugami', name: '胴の歪み', weight: 20, visible: 0.7, dull: 0.2 },
-  { id: 'kake', name: '注ぎ口の欠け', weight: 20, visible: 0.8, dull: 0.15 },
+  { id: 'hibi', name: 'ひび', weight: 32, visible: 0.45, dull: 0.9 },
+  { id: 'futa', name: '蓋の合わせ不良', weight: 16, visible: 0.75, dull: 0.25 },
+  { id: 'yugami', name: '胴の歪み', weight: 16, visible: 0.7, dull: 0.2 },
+  { id: 'kake', name: '注ぎ口の欠け', weight: 16, visible: 0.8, dull: 0.15 },
+  { id: 'mizukire', name: '水切れ不良', weight: 10, visible: 0, dull: 0.06 },
+  { id: 'dashi', name: '水の出の乱れ', weight: 10, visible: 0, dull: 0.06 },
 ];
+
+/**
+ * 注いだときの手がかりの強さ（0〜1）。
+ * drip：注ぎ終わりに注ぎ口を伝って垂れる雫。stream：水の筋の乱れ（二股・ねじれ・途切れ）
+ */
+export const POUR = {
+  /** 不良（水切れ不良・水の出の乱れ）の強さの幅 */
+  defect: [0.55, 1] as const,
+  /** 注ぎ口の欠けは、水の筋も少し乱れる（欠けが見えなくても、注げば分かることがある） */
+  kakeStream: [0.4, 0.75] as const,
+  /** 良い急須でも、雫が 1 滴垂れる・筋が少し揺れる確率と強さ（まぎらわしさ） */
+  goodDrip: 0.08,
+  goodStream: 0.08,
+  goodRange: [0.1, 0.28] as const,
+};
+
+/** 水の筋が特に細くまっすぐで、金色にきらめく確率（良い品の気配。注いだときだけ見える） */
+export const FINE_STREAM: Record<GradeId, number> = {
+  defect: 0,
+  nami: 0,
+  ryo: 0.03,
+  ippin: 0.35,
+  meihin: 0.9,
+  kokuho: 1,
+};
 
 /** 良い急須でも鈍い音がする確率（まぎらわしさ） */
 export const GOOD_DULL = 0.06;

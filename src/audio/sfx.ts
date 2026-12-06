@@ -11,6 +11,9 @@ export class Sfx {
   private noise!: AudioBuffer;
   private muted = false;
   private lastBounce = 0;
+  private pourGain: GainNode | null = null;
+  private pourFilter: BiquadFilterNode | null = null;
+  private lastGurgle = 0;
 
   /** 最初のタップで呼ぶ（ブラウザは操作なしに音を鳴らせない） */
   unlock() {
@@ -266,6 +269,55 @@ export class Sfx {
         this.tink(at, 2300 + Math.random() * 500, 0.05 * (1 - i / 7), 0.03, -0.1);
       }
     }
+  }
+
+  /**
+   * 注ぐ水の音（毎フレーム呼ぶ）。flow は 0〜1 の量、rough は筋の乱れ。
+   * 細い雑音を鳴らし続け、量で大きさと高さを変える。乱れているときは「ごぼっ」を混ぜる
+   */
+  pour(flow: number, rough: number) {
+    if (!this.ctx) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    if (!this.pourGain) {
+      if (flow <= 0) return;
+      const src = ctx.createBufferSource();
+      src.buffer = this.noise;
+      src.loop = true;
+      const f = ctx.createBiquadFilter();
+      f.type = 'bandpass';
+      f.frequency.value = 1400;
+      f.Q.value = 0.9;
+      const hp = ctx.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.value = 400;
+      const g = ctx.createGain();
+      g.gain.value = 0;
+      src.connect(f).connect(hp).connect(g).connect(this.out(0.25, 0.5));
+      src.start();
+      this.pourGain = g;
+      this.pourFilter = f;
+    }
+    this.pourGain.gain.setTargetAtTime(flow * 0.3, t, flow > 0 ? 0.03 : 0.06);
+    if (flow <= 0) return;
+    this.pourFilter!.frequency.setTargetAtTime(1000 + flow * 1100 + Math.random() * 500, t, 0.03);
+    if (!this.ready) return;
+    // 乱れた筋の「ごぼっ」
+    if (rough > 0.25 && t - this.lastGurgle > 0.05 && Math.random() < rough * 0.35) {
+      this.lastGurgle = t;
+      const f = 260 + Math.random() * 380;
+      this.tone(t, f, 0.12 * rough, 0.05, this.out(0.25, 0.3), 'sine', f * 1.9);
+    }
+  }
+
+  /** 雫が落ちる「ぽたっ」（水の粒は高さが上がる音になる） */
+  drip(size: number) {
+    if (!this.ready) return;
+    const t = this.ctx!.currentTime + 0.002;
+    const dest = this.out(0.3, 0.6);
+    const f = (1500 - size * 500) * (0.9 + Math.random() * 0.2);
+    this.tone(t, f, 0.16, 0.06, dest, 'sine', f * 1.8);
+    this.hiss(t, 0.02, 0.05, 'highpass', 4000, 0.7, dest);
   }
 
   /** 残り 5 秒の時計 */
