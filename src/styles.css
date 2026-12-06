@@ -450,7 +450,7 @@ a {
   }
 }
 
-/* ───── 下の案内（ボタンはない。割る＝上へ投げる、出荷＝下へ払う） ───── */
+/* ───── 下のひとこと（ボタンはない。割る＝上へ投げる、出荷＝下へ払う） ───── */
 #controls {
   position: absolute;
   z-index: 5;
@@ -459,7 +459,7 @@ a {
   bottom: 0;
   padding: 0 14px calc(var(--safe-bottom) + 16px);
   background: linear-gradient(rgba(10, 8, 6, 0), rgba(10, 8, 6, 0.7) 60%);
-  /* 案内の上から払っても急須に届くよう、すべて画面（急須）へ通す */
+  /* 下の帯から払っても急須に届くよう、すべて画面（急須）へ通す */
   pointer-events: none;
 }
 
@@ -470,67 +470,6 @@ a {
   color: var(--muted);
   margin-bottom: 10px;
   transition: opacity 0.4s;
-}
-
-.guides {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.guide {
-  flex: 1;
-  display: flex;
-  align-items: baseline;
-  justify-content: center;
-  gap: 6px;
-  padding: 10px 0;
-  border-radius: 12px;
-  font-size: 13px;
-  font-weight: 700;
-  color: var(--muted);
-  border: 1.5px dashed rgba(255, 240, 220, 0.18);
-}
-
-.guide b {
-  font-family: var(--font-brush);
-  font-weight: 400;
-  font-size: 24px;
-  line-height: 1;
-}
-
-.guide.smash b {
-  color: #ff8f73;
-}
-
-.guide.ship b {
-  color: #8fb4e8;
-}
-
-.guide.smash.flick {
-  animation: flick-smash 0.32s ease-out;
-}
-
-.guide.ship.flick {
-  animation: flick-ship 0.32s ease-out;
-}
-
-@keyframes flick-smash {
-  0% {
-    background: rgba(208, 64, 42, 0.5);
-  }
-  100% {
-    background: transparent;
-  }
-}
-
-@keyframes flick-ship {
-  0% {
-    background: rgba(47, 84, 135, 0.6);
-  }
-  100% {
-    background: transparent;
-  }
 }
 
 /* ───── 画面（タイトル・結果・ランキング・共有） ───── */

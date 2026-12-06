@@ -32,7 +32,7 @@ const bench = new Bench(stage);
 const sfx = new Sfx();
 const hud = new Hud();
 const coach = new Coach();
-/** 遊ぶ間の画面の寄せ（px。正で中身が上へ、負で下へ）。急須と台を下の案内の少し上に置く */
+/** 遊ぶ間の画面の寄せ（px。正で中身が上へ、負で下へ）。急須と台を画面の下寄りに置く */
 const PLAY_VIEW_SHIFT = -60;
 /** 最後に割る・出荷した時刻と、最後に画面に触れた時刻（指の案内を出すかどうか） */
 let lastDecisionAt = 0;
@@ -357,10 +357,6 @@ function decide(d: 'smash' | 'ship') {
   if (mode !== 'playing' || !session) return;
   // 持っている急須は、その場で手を離して判定する
   endHold();
-  const g = $(d === 'ship' ? '#guide-ship' : '#guide-smash');
-  g.classList.remove('flick');
-  void g.offsetWidth;
-  g.classList.add('flick');
   coach.hide();
   lastDecisionAt = performance.now();
   session.decide(d);
