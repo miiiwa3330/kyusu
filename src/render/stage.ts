@@ -274,6 +274,13 @@ export class Stage {
     return this.raycaster.ray.intersectPlane(this.plane, out);
   }
 
+  /** 3D の点を画面の点（clientX/Y）にする */
+  worldToScreen(v: THREE.Vector3): { x: number; y: number } {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const p = v.clone().project(this.camera);
+    return { x: rect.left + ((p.x + 1) / 2) * rect.width, y: rect.top + ((1 - p.y) / 2) * rect.height };
+  }
+
   /** いまの絵を画像にする（共有の画像に使う） */
   snapshot(type = 'image/jpeg', quality = 0.88): string {
     this.renderer.render(this.scene, this.camera);

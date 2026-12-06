@@ -9,8 +9,10 @@ import { Session } from './game/session';
 import { fetchRanking, startRun, submitScore } from './lib/api';
 import { esc, yen } from './lib/format';
 import { storage } from './lib/storage';
+import * as THREE from 'three';
 import { Bench } from './render/bench';
-import { Stage } from './render/stage';
+import { PED_H, Stage } from './render/stage';
+import { COACH_IDLE_MS, COACH_TOUCH_QUIET_MS, Coach } from './ui/coach';
 import { Hud } from './ui/hud';
 import { renderShareImage, xIntentUrl } from './ui/share';
 
@@ -29,6 +31,19 @@ const stage = new Stage($('#stage'));
 const bench = new Bench(stage);
 const sfx = new Sfx();
 const hud = new Hud();
+const coach = new Coach();
+/** 遊ぶ間の画面の寄せ（px。正で中身が上へ、負で下へ）。急須と台を下の案内の少し上に置く */
+const PLAY_VIEW_SHIFT = -60;
+/** 最後に割る・出荷した時刻と、最後に画面に触れた時刻（指の案内を出すかどうか） */
+let lastDecisionAt = 0;
+let lastTouchAt = 0;
+
+/** 指の案内を、急須の上に出す */
+function showCoach() {
+  const p = stage.worldToScreen(new THREE.Vector3(0, PED_H + 0.28, 0));
+  const r = app.getBoundingClientRect();
+  coach.show(p.x - r.left, p.y - r.top);
+}
 
 sfx.setMuted(storage.muted);
 bench.onImpact = (e) => sfx.bounce(e.speed, e.size, e.x);
@@ -91,7 +106,7 @@ async function startGame() {
   show(null);
   bench.reset();
   hud.reset();
-  stage.setViewShift(40);
+  stage.setViewShift(PLAY_VIEW_SHIFT);
   app.classList.remove('rush');
   $('#hud').hidden = false;
   $('#controls').hidden = false;
@@ -110,6 +125,8 @@ async function startGame() {
   ticket = t;
   const seed = t?.seed ?? `local-${Math.random().toString(16).slice(2, 10)}`;
   hud.banner('はじめ！', '', 500);
+  lastDecisionAt = lastTouchAt = performance.now();
+  showCoach();
   sfx.bell(true);
   mode = 'playing';
   setPlaying(true);
@@ -344,6 +361,8 @@ function decide(d: 'smash' | 'ship') {
   g.classList.remove('flick');
   void g.offsetWidth;
   g.classList.add('flick');
+  coach.hide();
+  lastDecisionAt = performance.now();
   session.decide(d);
 }
 
@@ -401,6 +420,8 @@ function endHold() {
   const surface = $('#stage');
   const canHold = () => mode === 'playing' || mode === 'title';
   surface.addEventListener('pointerdown', (e) => {
+    coach.hide();
+    lastTouchAt = performance.now();
     if (down) return;
     down = { id: e.pointerId, x: e.clientX, y: e.clientY };
     trail = [{ t: e.timeStamp, x: e.clientX, y: e.clientY }];
@@ -420,6 +441,7 @@ function endHold() {
     if (holdPointer === e.pointerId) bench.drag(e.clientX, e.clientY);
   });
   const up = (e: PointerEvent) => {
+    lastTouchAt = performance.now();
     if (!down || e.pointerId !== down.id) return;
     const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y);
     const flick = e.type === 'pointerup' && mode === 'playing' ? flickOf(e) : null;
@@ -507,6 +529,11 @@ stage.onUpdate(() => {
   const dt = (now - lastFrame) / 1000;
   lastFrame = now;
   hud.update(dt);
+  if (mode !== 'playing') coach.hide();
+  else if (!coach.shown && !down && !bench.holding && bench.current) {
+    // しばらく割る・出荷がなく、画面にも触れていなければ、指で操作を見せる
+    if (now - lastDecisionAt > COACH_IDLE_MS && now - lastTouchAt > COACH_TOUCH_QUIET_MS) showCoach();
+  }
   if (mode === 'playing' && session) {
     session.update();
     const remaining = session.remainingMs;

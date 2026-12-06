@@ -56,6 +56,9 @@ await wait(2600);
 await shot('02-countdown');
 await wait(1600);
 await shot('03-playing');
+// 遊び始めの指の案内：後半（下へ払って出荷）
+await wait(1500);
+await shot('03b-coach');
 
 // 割る：投げて壁に当たる前後と、破片が落ちるところ。撮る間は 3D の時間を止める（撮影に 100ms ほどかかるため）
 const frozen = async (name, afterMs) => {
@@ -88,6 +91,9 @@ for (let i = 0; i < 14; i++) {
 }
 await wait(1200);
 await shot('09-pile');
+// しばらく何もしないと、指の案内がまた出る
+await wait(6200);
+await shot('09b-idle-coach');
 
 if (full) {
   // 残りの時間も割り続ける

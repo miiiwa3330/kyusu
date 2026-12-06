@@ -1043,3 +1043,126 @@ h1 {
 #mute.off .x {
   display: inline;
 }
+
+/* ───── 指の案内（上へ払って割る・下へ払って出荷を、白い指がやって見せる） ───── */
+#coach {
+  position: absolute;
+  z-index: 4;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+
+#coach[hidden] {
+  display: none;
+}
+
+.coach-hand {
+  position: absolute;
+  left: -26px;
+  top: -10px;
+  width: 52px;
+  opacity: 0;
+  animation: 3.4s ease-in-out infinite;
+  filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.45));
+}
+
+.coach-hand svg {
+  display: block;
+  width: 52px;
+  height: 68px;
+  fill: rgba(255, 255, 255, 0.55);
+  stroke: rgba(255, 255, 255, 0.85);
+  stroke-width: 1.5;
+}
+
+.coach-hand span {
+  position: absolute;
+  left: 60px;
+  top: 14px;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.85);
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.8);
+}
+
+.coach-hand b {
+  display: block;
+  font-family: var(--font-brush);
+  font-weight: 400;
+  font-size: 26px;
+  line-height: 1.1;
+}
+
+.coach-hand.up b {
+  color: #ffb19c;
+}
+
+.coach-hand.down b {
+  color: #b6cff2;
+}
+
+.coach-hand.up {
+  animation-name: coach-up;
+}
+
+.coach-hand.down {
+  animation-name: coach-down;
+}
+
+/* 前半：置いて、上へ払う。後半：置いて、下へ払う */
+@keyframes coach-up {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(1.08);
+  }
+  8% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  14% {
+    opacity: 1;
+    transform: translateY(0) scale(0.94);
+  }
+  36% {
+    opacity: 1;
+    transform: translateY(-170px) scale(0.94);
+  }
+  44% {
+    opacity: 0;
+    transform: translateY(-200px) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-200px);
+  }
+}
+
+@keyframes coach-down {
+  0%,
+  50% {
+    opacity: 0;
+    transform: translateY(-10px) scale(1.08);
+  }
+  58% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  64% {
+    opacity: 1;
+    transform: translateY(0) scale(0.94);
+  }
+  86% {
+    opacity: 1;
+    transform: translateY(170px) scale(0.94);
+  }
+  94% {
+    opacity: 0;
+    transform: translateY(200px) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(200px);
+  }
+}

@@ -168,7 +168,7 @@ src/
   render/           three.js：舞台と奥の壁（stage）・急須の形（kyusu-mesh）・急須の模様（texture）・割れ方と破片の山（shatter）・
                     検品台の動き〔持つ・注ぐ・壁へ投げる・壁の跡〕（bench）・注いだ水（water）
   audio/            効果音の合成（sfx）
-  ui/               DOM の画面：タイトル・遊ぶ画面の表示・鑑定札・結果・ランキング・共有画像
+  ui/               DOM の画面：タイトル・遊ぶ画面の表示・鑑定札・指の案内（coach）・結果・ランキング・共有画像
   lib/              API の呼び出し・端末への保存
   main.ts           組み立て
   styles.css        色・文字・部品の値（デザインの値の正本）

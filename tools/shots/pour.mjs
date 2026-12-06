@@ -27,7 +27,7 @@ await page.evaluate(() => {
   document.querySelector('#title').hidden = true;
   window.__kyusu.holdTitle();
   // 遊んでいる間と同じ見え方にする
-  window.__kyusu.stage.setViewShift(40);
+  window.__kyusu.stage.setViewShift(-60);
 });
 
 const clip = { x: 0, y: 110, width: 390, height: 560 };
