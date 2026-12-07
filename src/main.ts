@@ -67,12 +67,15 @@ function updateHoleFinger() {
 }
 
 /**
- * 急須を持ったのにまだ注いでいないとき、蓋の上に「右へ傾けて注ぐ」と右向きの矢印を出す。
- * 注ぎ始めたら消す（そこからは穴を押さえる案内に替わる）。注いだのが COACH_POUR_UNTIL 回になるまで
+ * 急須を持ったのにまだ注いでいないとき、蓋の上に「右へ傾けて注ぐ」と、右へ押して見せる白い指を出す。
+ * 注ぎ始めたら消す（そこからは穴を押さえる案内に替わる）。毎回の遊びで、最初に注ぐまで出す
+ * （端末で数える回数では、一度慣れると二度と出なくなるため。2026-12-07）
  */
 const pourHintEl = $('#pour-hint');
+let pouredThisRun = false;
 function updatePourHint() {
-  const show = mode === 'playing' && bench.holding && !bench.tiltPouring && storage.pourTaught < COACH_POUR_UNTIL;
+  if (mode === 'playing' && bench.tiltPouring) pouredThisRun = true;
+  const show = mode === 'playing' && bench.holding && !bench.tiltPouring && !pouredThisRun;
   const p = show ? bench.holeWorld(holeTmp) : null;
   if (!p) {
     pourHintEl.hidden = true;
@@ -222,6 +225,7 @@ async function startGame() {
   }
   hud.banner('はじめ！', '', 500);
   lastDecisionAt = lastTouchAt = performance.now();
+  pouredThisRun = false;
   showCoach();
   sfx.bell(true);
   mode = 'playing';
