@@ -39,6 +39,8 @@ const reveal = new BigReveal();
 sfx.preload();
 /** 遊ぶ間の画面の寄せ（px。正で中身が上へ、負で下へ）。急須と台を画面の下寄りに置く */
 const PLAY_VIEW_SHIFT = -60;
+/** タイトルの急須の位置。題字・自己ベストと「はじめる」の間に置く */
+const TITLE_VIEW_SHIFT = -20;
 /** 最後に割る・出荷した時刻と、最後に画面に触れた時刻（指の案内を出すかどうか） */
 let lastDecisionAt = 0;
 let lastTouchAt = 0;
@@ -173,10 +175,11 @@ function enterTitle() {
   $('#combo').hidden = true;
   hud.clearBanner();
   bench.reset();
-  stage.setViewShift(120);
+  stage.setViewShift(TITLE_VIEW_SHIFT);
   presentTitleKyusu();
   const best = storage.best;
-  $('#best').textContent = best > 0 ? `自己ベスト ${yen(best)}円` : '';
+  $('#best').hidden = best <= 0;
+  $('#best b').textContent = `${yen(best)}円`;
   show('#title');
 }
 
