@@ -273,3 +273,19 @@ describe('等級と名工の急須', () => {
     }
   });
 });
+
+describe('結果の「名のある急須」', () => {
+  it('銘と名工の作だけを、出荷と割ったの区別つきで会った順に残す', () => {
+    const st = newRunState();
+    const expected: { index: number; shipped: boolean }[] = [];
+    for (let i = 0; i < 2000; i++) {
+      const k = kyusuAt('named', i);
+      const d: Decision = i % 2 ? 'ship' : 'smash';
+      applyDecision(st, k, d);
+      if (GRADE_RANK[k.grade] >= GRADE_RANK.ippin) expected.push({ index: k.index, shipped: d === 'ship' });
+    }
+    expect(expected.length).toBeGreaterThan(10);
+    expect(st.named.map((n) => ({ index: n.index, shipped: n.shipped }))).toEqual(expected);
+    for (const n of st.named) expect(n.mei ?? n.master).toBeTruthy();
+  });
+});

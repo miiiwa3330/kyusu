@@ -44,6 +44,11 @@ export interface Highlight {
   master: string | null;
 }
 
+/** 名のある急須（銘か名工の作）と、出荷したか割ったか */
+export interface NamedKyusu extends Highlight {
+  shipped: boolean;
+}
+
 /** 結果や共有に出す呼び名：名工の作なら作者と作品、銘があれば銘、なければ産地と形 */
 export const highlightName = (h: Highlight): string => (h.master ? h.label : h.mei ? `銘「${h.mei}」` : h.label);
 
@@ -63,6 +68,8 @@ export interface RunState {
   bestShipped: Highlight | null;
   /** 割った中でいちばん高かった品（「もったいない」） */
   bestSmashed: Highlight | null;
+  /** 判定した「名のある急須」（逸品以上の銘と、名工の作）。会った順 */
+  named: NamedKyusu[];
 }
 
 export function newRunState(): RunState {
@@ -79,6 +86,7 @@ export function newRunState(): RunState {
     wastedValue: 0,
     bestShipped: null,
     bestSmashed: null,
+    named: [],
   };
 }
 
@@ -98,6 +106,7 @@ export function applyDecision(state: RunState, kyusu: Kyusu, decision: Decision)
   let delta = 0;
   let correct: boolean;
   state.inspected++;
+  if (kyusu.mei || kyusu.master) state.named.push({ ...highlight(kyusu), shipped: decision === 'ship' });
 
   if (decision === 'smash') {
     state.smashed++;

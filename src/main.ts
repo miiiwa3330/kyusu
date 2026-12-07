@@ -401,8 +401,19 @@ function showResult(s: RunState) {
   const w = s.bestSmashed;
   $('#r-wasted').innerHTML =
     w && s.wastedValue > 0
-      ? `<span class="h-title">割ってしまった良品 ${s.wasted}個</span><span class="h-value">${yen(s.wastedValue)}円</span>いちばんは ${GRADE_BY_ID[w.grade].name}・${esc(highlightName(w))}（${yen(w.value)}円）`
+      ? `<span class="h-title">割ってしまった良品 ${s.wasted}個</span><span class="h-value">${yen(s.wastedValue)}円</span>いちばんは ${GRADE_BY_ID[w.grade].name}・${esc(highlightName(w))}<span class="nowrap">（${yen(w.value)}円）</span>`
       : '';
+  // 名のある急須（銘・名工の作）を、会った順にすべて出す
+  const named = $('#r-named');
+  named.hidden = s.named.length === 0;
+  named.innerHTML = s.named.length
+    ? `<p>名のある急須 ${s.named.length}点</p><ul>${s.named
+        .map(
+          (n) =>
+            `<li class="g${GRADE_RANK[n.grade]}${n.shipped ? '' : ' broke'}"><b>${GRADE_BY_ID[n.grade].name}</b><span class="n">${esc(highlightName(n))}</span><span class="v num">${yen(n.value)}円</span><span class="s">${n.shipped ? '出荷' : '割った'}</span></li>`,
+        )
+        .join('')}</ul>`
+    : '';
   void submitFlow(s);
 }
 
