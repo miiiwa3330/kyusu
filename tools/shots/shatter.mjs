@@ -27,20 +27,35 @@ await page.evaluate(() => {
   window.__kyusu.holdTitle();
 });
 
-// 産地ごとに 1 個ずつ割る
+// 産地と形ごとに 1 個ずつ割る
 const cases = [
-  { name: 'tokoname', test: (k) => k.kiln === 'tokoname' && k.look.shape === 'maru' },
+  { name: 'tokoname', test: (k) => k.kind === 'tk-maru' },
   { name: 'arita', test: (k) => k.kiln === 'arita' && k.look.pattern === 'sometsuke' },
-  { name: 'yixing', test: (k) => k.kiln === 'yixing' && k.look.shape === 'sekihyo' },
+  { name: 'yixing', test: (k) => k.kind === 'yx-sekihyo' },
+  // 角・帯・截蓋・足のある形
+  { name: 'shiho', test: (k) => k.kind === 'yx-shiho' },
+  { name: 'chikusetsu', test: (k) => k.kind === 'yx-chikusetsu' },
+  { name: 'bijin', test: (k) => k.kind === 'yx-bijin' },
+  { name: 'kiku', test: (k) => k.kind === 'ky-kiku' },
+  // 名工の作：蓮弁の冠・2 本の鉄の弦・筒の取っ手と円錐の蓋・布の結び目・半円の胴・竹の持ち手と桃のつまみ
+  { name: 'm-sengmao', master: 'shidabin-sengmao' },
+  { name: 'm-nyoi', master: 'seifu3-nyoi' },
+  { name: 'm-fukubori', master: 'mokubei-fukubori' },
+  { name: 'm-yinbao', master: 'shidabin-yinbao' },
+  { name: 'm-banwa', master: 'mansheng-banwa' },
+  { name: 'm-rengetsu', master: 'rengetsu-cha' },
 ];
 for (const c of cases) {
-  const perf = await page.evaluate(async (src) => {
-    const test = new Function('k', `return (${src})(k)`);
-    const { bench, stage, kyusuAt } = window.__kyusu;
+  const perf = await page.evaluate(async ([src, master]) => {
+    const { bench, stage, kyusuAt, sampleMaster } = window.__kyusu;
     let k;
-    for (let i = 0; i < 4000; i++) {
-      k = kyusuAt('shatter', i);
-      if (k.grade !== 'defect' && test(k)) break;
+    if (master) k = sampleMaster(master);
+    else {
+      const test = new Function('k', `return (${src})(k)`);
+      for (let i = 0; i < 4000; i++) {
+        k = kyusuAt('shatter', i);
+        if (k.grade !== 'defect' && test(k)) break;
+      }
     }
     bench.reset();
     stage.paused = false;
@@ -52,7 +67,7 @@ for (const c of cases) {
     await new Promise((r) => setTimeout(r, ms + 40));
     stage.paused = true;
     return window.__kyusuPerf;
-  }, c.test.toString());
+  }, [c.test?.toString() ?? '', c.master ?? null]);
   console.log(c.name, Object.entries(perf ?? {}).map(([k, v]) => `${k} ${v.sum.toFixed(1)}ms`).join(" / "));
   await page.screenshot({ path: path.join(out, `shatter-${c.name}-1hit.png`) });
   await page.evaluate(async () => {

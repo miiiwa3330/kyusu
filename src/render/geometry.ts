@@ -72,6 +72,42 @@ export function revolve(profile: readonly [number, number][], o: RevolveOptions)
       uv[k * 2 + 1] = o.uvV(j, y);
     }
   }
+  // 半径を θ で変えたとき（角・筋・歪み）は、断面から求めた法線では光の当たり方が合わないので、網目から求め直す
+  if (o.warp) {
+    const P = (i: number, j: number) => ((j * (nu + 1) + (((i % nu) + nu) % nu)) * 3);
+    const out = new Float32Array(nrm.length);
+    for (let j = 0; j <= nv; j++) {
+      const j0 = Math.max(0, j - 1);
+      const j1 = Math.min(nv, j + 1);
+      for (let i = 0; i <= nu; i++) {
+        const k = (j * (nu + 1) + i) * 3;
+        const a = P(i + 1, j), b = P(i - 1, j), c = P(i, j1), d = P(i, j0);
+        const ux = pos[a]! - pos[b]!, uy = pos[a + 1]! - pos[b + 1]!, uz = pos[a + 2]! - pos[b + 2]!;
+        const vx = pos[c]! - pos[d]!, vy = pos[c + 1]! - pos[d + 1]!, vz = pos[c + 2]! - pos[d + 2]!;
+        let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+        const l = Math.hypot(nx, ny, nz);
+        // 底の中心など、面積のない所は断面の法線のまま
+        if (l < 1e-9) {
+          out[k] = nrm[k]!;
+          out[k + 1] = nrm[k + 1]!;
+          out[k + 2] = nrm[k + 2]!;
+          continue;
+        }
+        nx /= l;
+        ny /= l;
+        nz /= l;
+        if (nx * nrm[k]! + ny * nrm[k + 1]! + nz * nrm[k + 2]! < 0) {
+          nx = -nx;
+          ny = -ny;
+          nz = -nz;
+        }
+        out[k] = nx;
+        out[k + 1] = ny;
+        out[k + 2] = nz;
+      }
+    }
+    nrm.set(out);
+  }
   return { nu, nv, pos, nrm, uv, thickness: o.thickness, openStart: o.openStart, openEnd: o.openEnd };
 }
 

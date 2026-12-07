@@ -2,22 +2,18 @@
 // 実際の画面で見る。開くのは http://localhost:5173/?catalog（開発サーバーのときだけ。本番のビルドには入らない）。
 // 急須は種から引かず、ふつうの良品を 1 つ写して、見たいところだけを書き換えて作る（すぐに見たい形を出すため）
 import {
-  HANDLE_NAME,
   KILNS,
   MASTERWORKS,
-  SHAPE_NAME,
   kilnById,
   kyusuAt,
   kyusuLabel,
-  type HandleType,
   type KilnId,
   type Kyusu,
   type KyusuCues,
   type KyusuLook,
-  type KnobId,
   type PatternId,
-  type ShapeId,
 } from '../core/kyusu';
+import { KINDS, type KindFormId } from '../core/kinds';
 import {
   DEFECTS,
   FLOW_ODDS,
@@ -99,7 +95,6 @@ const PATTERN_NAME: Record<PatternId, string> = {
   akae: '赤絵',
   gosai: '五彩',
 };
-const KNOB_NAME: Record<KnobId, string> = { ball: '玉', button: '平つまみ', ring: '輪' };
 const STREAM_NAME = { split: '二股', twist: 'ねじれ', sputter: '途切れ' } as const;
 
 /** 写しのもとにする、ふつうの良品（常滑焼 朱泥 丸形 横手） */
@@ -108,7 +103,7 @@ function baseKyusu(): Kyusu {
   if (base) return base;
   for (let i = 0; ; i++) {
     const k = kyusuAt('catalog', i);
-    if (k.grade === 'ryo' && k.kiln === 'tokoname' && k.clayName === '朱泥' && k.look.shape === 'maru' && k.look.handle === 'side' && k.look.pattern === 'plain') {
+    if (k.grade === 'ryo' && k.kind === 'tk-maru' && k.clayName === '朱泥' && k.look.pattern === 'plain') {
       base = k;
       return k;
     }
@@ -125,10 +120,10 @@ interface MakeSpec {
   defect?: DefectId;
   rush?: boolean;
   kiln?: KilnId;
+  kind?: KindFormId | null;
   clay?: { name: string; color: number };
   look?: Partial<KyusuLook>;
   cues?: Partial<KyusuCues>;
-  mei?: string | null;
   master?: string | null;
 }
 
@@ -144,24 +139,15 @@ function make(o: MakeSpec = {}): Kyusu {
     index: 1_000_000 + serial++,
     rush: !!o.rush,
     kiln: kiln.id,
+    kind: o.kind === undefined ? b.kind : o.kind,
     clayName: clay.name,
     grade,
     value: midValue(grade),
     defect: grade === 'defect' ? (o.defect ?? 'hibi') : null,
     cues: { ...NO_CUES, ...o.cues },
     look: { ...b.look, color: clay.color, gloss: kiln.gloss, ...o.look },
-    mei: o.mei ?? null,
     master: o.master ?? null,
   };
-}
-
-/** 産地の中でいちばん出やすいもの */
-const top = <T extends { weight: number }>(xs: readonly T[]): T => xs.reduce((a, b) => (b.weight > a.weight ? b : a));
-
-function kilnLook(id: KilnId): Partial<KyusuLook> {
-  const k = kilnById(id);
-  const shape = top(k.shapes).id;
-  return { shape, handle: shape === 'hohin' ? 'none' : top(k.handles).type, pattern: top(k.patterns).id };
 }
 
 // ───── 確率の書き方 ─────
@@ -258,7 +244,7 @@ export function openCatalog(ctx: CatalogContext) {
   const setInfo = (k: Kyusu, head: string) => {
     const grade = GRADE_BY_ID[k.grade];
     const value = k.value ? `・${yen(k.value)}円` : '';
-    const name = k.mei ? `銘「${k.mei}」 ${kyusuLabel(k)}` : kyusuLabel(k);
+    const name = kyusuLabel(k);
     info.innerHTML = `<b>${esc(head)}</b>　${esc(grade.name)}${value}<small>${esc(name)}</small><small>${esc(cueWords(k))}</small>`;
   };
 
@@ -344,92 +330,72 @@ export function openCatalog(ctx: CatalogContext) {
       present(k, name);
     },
   });
-  const SHAPE_KILN: Record<ShapeId, KilnId> = {
-    maru: 'tokoname',
-    hira: 'tokoname',
-    tsutsu: 'bizen',
-    nashi: 'yixing',
-    sekihyo: 'yixing',
-    seishi: 'yixing',
-    tekkyu: 'banko',
-    hohin: 'tokoname',
+  /** 型の見本：土は型に出るものの先頭、模様は無地（無地が出ない産地は、いちばん出やすい模様） */
+  const kindSample = (id: KindFormId): MakeSpec => {
+    const kd = KINDS.find((x) => x.id === id)!;
+    const kl = kilnById(kd.kiln);
+    const clay = kl.clays.find((c) => !kd.clays || kd.clays.includes(c.name))!;
+    const pats = kd.patterns ?? kl.patterns;
+    const pattern = pats.some((p) => p.id === 'plain') ? 'plain' : pats.reduce((a, b) => (b.weight > a.weight ? b : a)).id;
+    return { kiln: kd.kiln, kind: id, clay, look: { form: id, pattern } };
   };
-  const PATTERN_KILN: Record<PatternId, [KilnId, number]> = {
-    plain: ['tokoname', 0],
-    sometsuke: ['arita', 0],
-    goma: ['bizen', 0],
-    hidasuki: ['bizen', 1],
-    kanna: ['tokoname', 0],
-    tsuru: ['banko', 0],
-    akae: ['kyo', 0],
-    gosai: ['kutani', 0],
-  };
-  const HANDLE_KILN: Record<HandleType, [KilnId, ShapeId]> = {
-    side: ['tokoname', 'maru'],
-    back: ['yixing', 'maru'],
-    top: ['arita', 'maru'],
-    none: ['tokoname', 'hohin'],
+  const PATTERN_KILN: Record<PatternId, [KilnId, number, KindFormId]> = {
+    plain: ['tokoname', 0, 'tk-maru'],
+    sometsuke: ['arita', 0, 'ar-maru'],
+    goma: ['bizen', 0, 'bz-tsubo'],
+    hidasuki: ['bizen', 1, 'bz-tsubo'],
+    kanna: ['tokoname', 0, 'tk-maru'],
+    tsuru: ['banko', 0, 'bk-hira'],
+    akae: ['kyo', 0, 'ky-dobin'],
+    gosai: ['kutani', 0, 'kt-maru'],
   };
   const kindGroups: Group[] = [
+    ...KILNS.map((kl) => ({
+      title: `${kl.name}の型（${KINDS.filter((x) => x.kiln === kl.id).length}）`,
+      items: KINDS.filter((x) => x.kiln === kl.id).map((kd) => {
+        const clays = kl.clays.filter((c) => !kd.clays || kd.clays.includes(c.name)).map((c) => c.name);
+        return kindItem(kd.name, `${kd.id}｜土：${clays.join('・')}`, kindSample(kd.id));
+      }),
+    })),
     {
       title: '産地と土',
       items: KILNS.flatMap((kl) =>
-        kl.clays.map((c) =>
-          kindItem(`${kl.name} ${c.name}`, `形・取っ手・模様はこの産地でいちばん出やすいもの`, { kiln: kl.id, clay: c, look: kilnLook(kl.id) }),
-        ),
-      ),
-    },
-    {
-      title: '形',
-      items: (Object.keys(SHAPE_NAME) as ShapeId[]).map((s) =>
-        kindItem(SHAPE_NAME[s], `${kilnById(SHAPE_KILN[s]).name}で`, {
-          kiln: SHAPE_KILN[s],
-          look: { ...kilnLook(SHAPE_KILN[s]), shape: s, handle: s === 'hohin' ? 'none' : top(kilnById(SHAPE_KILN[s]).handles).type, pattern: 'plain' },
-        }),
-      ),
-    },
-    {
-      title: '取っ手',
-      items: (Object.keys(HANDLE_KILN) as HandleType[]).map((h) =>
-        kindItem(h === 'none' ? 'なし（宝瓶）' : HANDLE_NAME[h], `${kilnById(HANDLE_KILN[h][0]).name}で`, {
-          kiln: HANDLE_KILN[h][0],
-          look: { ...kilnLook(HANDLE_KILN[h][0]), shape: HANDLE_KILN[h][1], handle: h },
+        kl.clays.map((c) => {
+          const kd = KINDS.find((x) => x.kiln === kl.id && (!x.clays || x.clays.includes(c.name)))!;
+          return kindItem(`${kl.name} ${c.name}`, `${kd.name}で`, { ...kindSample(kd.id), clay: c });
         }),
       ),
     },
     {
       title: '模様',
       items: (Object.keys(PATTERN_KILN) as PatternId[]).map((p) => {
-        const [kid, ci] = PATTERN_KILN[p];
+        const [kid, ci, form] = PATTERN_KILN[p];
         const kl = kilnById(kid);
-        return kindItem(PATTERN_NAME[p], `${kl.name} ${kl.clays[ci]!.name}で`, { kiln: kid, clay: kl.clays[ci], look: { ...kilnLook(kid), pattern: p } });
+        return kindItem(PATTERN_NAME[p], `${kl.name} ${kl.clays[ci]!.name}で`, { ...kindSample(form), clay: kl.clays[ci], look: { form, pattern: p } });
       }),
     },
     {
-      title: 'つまみ',
-      items: (['ball', 'button', 'ring'] as KnobId[]).map((n) => kindItem(KNOB_NAME[n], '常滑焼 朱泥で', { look: { knob: n } })),
-    },
-    {
-      title: '名工の作（絶品以上）',
+      title: '名工の作（逸品以上）',
       items: MASTERWORKS.map((m) =>
-        kindItem(`${m.maker} ${m.title}`, `出る等級：${m.grades.map((g) => GRADE_BY_ID[g].name).join('・')}`, {
-          grade: m.grades[0],
+        kindItem(`${m.maker} ${m.title}`, `出る等級：${GRADE_BY_ID[m.grade].name}`, {
+          grade: m.grade,
           kiln: m.kiln,
+          kind: null,
           clay: m.clay,
           master: m.id,
-          look: { shape: m.shape, handle: m.handle, pattern: m.pattern },
+          look: { form: m.id, pattern: 'plain', gloss: m.gloss },
         }),
       ),
     },
   ];
 
-  /** 等級ごとの出荷の演出に使う急須（逸品・名品は銘、絶品以上は名工の作） */
+  /** 等級ごとの出荷の演出に使う急須（逸品以上は名工の作） */
   const gradeKyusu = (g: GradeId): Kyusu => {
-    const m = MASTERWORKS.find((x) => x.grades.includes(g));
-    if (['zeppin', 'kokuho', 'maboroshi'].includes(g) && m) {
-      return make({ grade: g, kiln: m.kiln, clay: m.clay, master: m.id, look: { shape: m.shape, handle: m.handle, pattern: m.pattern } });
+    const m = MASTERWORKS.find((x) => x.grade === g);
+    if (m) {
+      return make({ grade: g, kiln: m.kiln, kind: null, clay: m.clay, master: m.id, look: { form: m.id, pattern: 'plain', gloss: m.gloss } });
     }
-    return make({ grade: g, mei: g === 'ippin' || g === 'meihin' ? '月影' : null });
+    return make({ grade: g });
   };
   const fxItem = (name: string, note: string, k: () => Kyusu, d: Decision, combo = 0, before?: () => void): Item => ({
     name,

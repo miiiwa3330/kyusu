@@ -2,7 +2,8 @@
 import './styles.css';
 import { Sfx } from './audio/sfx';
 import { DEFAULT_NAME, jstDay, sanitizeName, type RankingPeriod } from './core/api';
-import { isPorcelain, kyusuAt, type Kyusu } from './core/kyusu';
+import { MASTERWORKS, isPorcelain, kyusuAt, kyusuLabel, type Kyusu } from './core/kyusu';
+import { KINDS } from './core/kinds';
 import { highlightName, type Action, type RunState, type StepResult } from './core/run';
 import { COMBO_STEPS, GRADE_BY_ID, GRADE_RANK, REVEAL_FREEZE_MS } from './core/rules';
 import { Session } from './game/session';
@@ -337,7 +338,7 @@ function playDecision(r: StepResult, h: FxHost) {
         if (r.outcome === 'smash-good') {
           if (rare) {
             stage.slowMo(0.25, 900);
-            hud.banner(`${grade.name}を割った…<small>${esc(k.mei ? `銘「${k.mei}」 ` : '')}${yen(k.value)}円</small>`, 'sad', 1700);
+            hud.banner(`${grade.name}を割った…<small>${esc(k.master ? `${kyusuLabel(k)} ` : '')}${yen(k.value)}円</small>`, 'sad', 1700);
             sfx.oops(true);
           } else sfx.oops(false);
         } else if (!k.rush && r.correct) moneyTo({ coin: 2 });
@@ -371,7 +372,7 @@ function playDecision(r: StepResult, h: FxHost) {
         const big = tier >= GRADE_RANK.meihin;
         setTimeout(() => {
           sfx.jackpot(tier);
-          hud.banner(`${grade.name}！<small>${esc(k.mei ? `銘「${k.mei}」 ` : '')}${yen(r.delta)}円</small>`, `g${tier}`, big ? 1500 : 1000);
+          hud.banner(`${grade.name}！<small>${yen(r.delta)}円</small>`, `g${tier}`, big ? 1500 : 1000);
           hud.flash(big ? 0.45 : 0.3, big ? '#ffd27a' : '#ff9a7a');
           stage.shake(big ? 0.12 : 0.06);
           vibrate(big ? [20, 30, 20, 30, 60] : [20, 30, 40]);
@@ -826,6 +827,34 @@ if (import.meta.env.DEV) (window as unknown as { __kyusu: unknown }).__kyusu = {
     sfx,
     kyusuAt,
     holdTitle: () => (holdTitle = true),
+    // 撮影の道具（tools/shots/kinds.mjs）が使う：型・名工の作の見本を作り、注ぎ口を決まった向きにする
+    kindIds: () => KINDS.map((x) => x.id),
+    masterIds: () => MASTERWORKS.map((m) => m.id),
+    label: kyusuLabel,
+    sampleKind: (id: string): Kyusu => {
+      for (let i = 0; ; i++) {
+        const k = kyusuAt('shot', i);
+        if (k.kind === id && k.grade !== 'defect' && !k.master) return k;
+      }
+    },
+    sampleMaster: (id: string): Kyusu => {
+      const m = MASTERWORKS.find((x) => x.id === id)!;
+      let base = kyusuAt('shot', 0);
+      for (let i = 1; base.grade === 'defect'; i++) base = kyusuAt('shot', i);
+      return {
+        ...base,
+        index: 2_000_000 + MASTERWORKS.indexOf(m),
+        grade: m.grade,
+        kiln: m.kiln,
+        kind: null,
+        clayName: m.clay.name,
+        master: m.id,
+        look: { ...base.look, form: m.id, pattern: 'plain', color: m.clay.color, gloss: m.gloss, width: 1, height: 1, spoutLength: 1 },
+      };
+    },
+    faceSpout: (y: number) => {
+      if (bench.current) bench.current.spin.rotation.y = y;
+    },
   };
 
 // 開発用の図鑑：http://localhost:5173/?catalog で、評価項目・急須の種類・演出を一覧から見る。本番のビルドには入らない

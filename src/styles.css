@@ -1891,12 +1891,6 @@ h1 {
   font-size: 18px;
   color: var(--gold);
 }
-#reveal .rv-master em {
-  display: block;
-  font-style: normal;
-  font-size: 16px;
-  color: var(--muted);
-}
 #reveal .rv-value {
   position: relative;
   font-size: 40px;

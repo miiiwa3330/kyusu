@@ -297,7 +297,7 @@ export class BigReveal {
     this.gradeEl.innerHTML = tier >= 8 ? '幻' : esc(name);
     const m = masterworkById(k.master);
     this.masterEl.innerHTML = m
-      ? `<small>${esc(m.maker)}</small>${esc(m.title)}${k.mei ? `<em>銘「${esc(k.mei)}」</em>` : ''}`
+      ? `<small>${esc(m.maker)}</small>${esc(m.title)}`
       : esc(kyusuLabel(k));
     this.valueEl.textContent = '0円';
     if (mul > 1) this.valueEl.dataset.mul = `×${mul}`;

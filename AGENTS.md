@@ -149,7 +149,7 @@ Node 22 以上。`npm install` してから使う。
 | テスト | `npm test` |
 | 型の確認 | `npm run check` |
 | 本番ビルド | `npm run build` |
-| スマホ幅の画面を撮って確かめる | `npm run shots`（開発サーバーを立ち上げてから。手元の Chrome を使う。画像は `tools/shots/out/`〔コミットしない〕。産地・取っ手・手がかりの一覧は `node tools/shots/gallery.mjs`、注ぐ様子の一覧は `node tools/shots/pour.mjs`、2 本指で蓋の穴を押さえる確かめは `node tools/shots/hole.mjs`、割れ方は `node tools/shots/shatter.mjs`、当たりの演出は `node tools/shots/reveal.mjs`） |
+| スマホ幅の画面を撮って確かめる | `npm run shots`（開発サーバーを立ち上げてから。手元の Chrome を使う。画像は `tools/shots/out/`〔コミットしない〕。産地・手がかりの一覧は `node tools/shots/gallery.mjs`、50 の型と名工の作を並べた 1 枚は `node tools/shots/kinds.mjs`、注ぐ様子の一覧は `node tools/shots/pour.mjs`、2 本指で蓋の穴を押さえる確かめは `node tools/shots/hole.mjs`、割れ方は `node tools/shots/shatter.mjs`、当たりの演出は `node tools/shots/reveal.mjs`） |
 | 評価項目・急須の種類・演出を一覧から選んで見る（開発用の図鑑） | 開発サーバーを立ち上げて http://localhost:5173/?catalog を開く（`src/dev/catalog.ts`。本番のビルドには入らない） |
 | 重さを測る（古いスマホのつもりで CPU を 4 倍遅くして 25 秒遊ぶ） | `node tools/shots/perf.mjs`（開発サーバーを立ち上げてから。結果は `docs/tech/stack.md`「重さ」へ） |
 | OGP 画像とホーム画面のアイコンを作り直す | `npm run og`（開発サーバーを立ち上げてから。`public/og.png`・`public/apple-touch-icon.png` を上書きする） |
@@ -165,9 +165,11 @@ Node 22 以上。`npm install` してから使う。
 index.html          画面の入口（スマホ前提の viewport・OGP）
 src/
   core/             純粋なロジック（ブラウザと Worker で共有）：乱数（rng）・数の正本（rules）・急須の生成（kyusu）・
-                    点数と検算（run）。テストは隣に *.test.ts
+                    ふつうの急須の型 50 種（kinds）・点数と検算（run）。テストは隣に *.test.ts
   game/             1 回の遊びの進行（時間・入力・コンボ・ラッシュ）。描画と音には「出来事」を渡すだけ
-  render/           three.js：舞台と奥の壁・描画の細かさの自動調整（stage）・急須の形（kyusu-mesh）・急須の模様（texture）・
+  render/           three.js：舞台と奥の壁・描画の細かさの自動調整（stage）・型ごとの形の決まり（forms）・
+                    名工の作 50 点の形（master-forms）と絵付け（master-paint）・
+                    急須の形の組み立て（kyusu-mesh）・急須の模様（texture）・
                     網目と破片の切り分け（geometry）・割れ方と破片の山（shatter）・
                     検品台の動き〔持つ・注ぐ・壁へ投げる・壁の跡・大当たりの見せ台〕（bench）・注いだ水（water）・
                     重さの記録と手の空いた時間の仕事（perf）

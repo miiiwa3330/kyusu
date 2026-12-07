@@ -39,18 +39,17 @@ export interface Highlight {
   grade: GradeId;
   value: number;
   label: string;
-  mei: string | null;
-  /** 実在の名工の作なら、その id（label が「伝 顧景舟 石瓢壺」のような作者と作品の名になる） */
+  /** 実在の名工の作なら、その id（label が「伝 時大彬 瓜棱壺」のような作者と作品の名になる） */
   master: string | null;
 }
 
-/** 名のある急須（銘か名工の作）と、出荷したか割ったか */
+/** 名工の作（逸品以上）と、出荷したか割ったか */
 export interface NamedKyusu extends Highlight {
   shipped: boolean;
 }
 
-/** 結果や共有に出す呼び名：名工の作なら作者と作品、銘があれば銘、なければ産地と形 */
-export const highlightName = (h: Highlight): string => (h.master ? h.label : h.mei ? `銘「${h.mei}」` : h.label);
+/** 結果や共有に出す呼び名：名工の作なら作者と作品、なければ産地と型 */
+export const highlightName = (h: Highlight): string => h.label;
 
 export interface RunState {
   score: number;
@@ -95,7 +94,6 @@ const highlight = (k: Kyusu): Highlight => ({
   grade: k.grade,
   value: k.value,
   label: kyusuLabel(k),
-  mei: k.mei,
   master: k.master,
 });
 
@@ -106,7 +104,7 @@ export function applyDecision(state: RunState, kyusu: Kyusu, decision: Decision)
   let delta = 0;
   let correct: boolean;
   state.inspected++;
-  if (kyusu.mei || kyusu.master) state.named.push({ ...highlight(kyusu), shipped: decision === 'ship' });
+  if (kyusu.master) state.named.push({ ...highlight(kyusu), shipped: decision === 'ship' });
 
   if (decision === 'smash') {
     state.smashed++;

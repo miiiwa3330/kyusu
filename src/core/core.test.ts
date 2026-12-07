@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createRng, hashString } from './rng';
 import { MASTERWORKS, isRush, kyusuAt, kyusuLabel } from './kyusu';
+import { KINDS } from './kinds';
 import { applyDecision, newRunState, replayRun, validateActions, type Action, type Decision } from './run';
 import { CLAIM_PENALTY, ENTER_MS, FLOW_ODDS, GOOD_LEVELS, GRADES, GRADE_RANK, RING_ODDS, ROUND_MS, SMASH_REWARD, SPARKLE_ODDS, WASTE_PENALTY, comboMultiplier } from './rules';
 import type { Kyusu } from './kyusu';
@@ -155,7 +156,7 @@ describe('急須の生成', () => {
   });
 
   it('札の呼び名', () => {
-    for (let i = 0; i < 50; i++) expect(kyusuLabel(kyusuAt('x', i))).toMatch(/(急須|壺|宝瓶)$/);
+    for (let i = 0; i < 50; i++) expect(kyusuLabel(kyusuAt('x', i))).toMatch(/(急須|壺|宝瓶|土瓶|絞り出し)$/);
   });
 });
 
@@ -183,10 +184,10 @@ describe('点数', () => {
 
   it('良い品を割ると「もったいない」で引かれ、割った額に入る', () => {
     const s = newRunState();
-    const r = applyDecision(s, fakeKyusu({ grade: 'meihin', value: 200000, defect: null, mei: '月影' }), 'smash');
+    const r = applyDecision(s, fakeKyusu({ grade: 'meihin', value: 200000, defect: null, master: 'jozan-1' }), 'smash');
     expect(r.delta).toBe(-WASTE_PENALTY);
     expect(s.wastedValue).toBe(200000);
-    expect(s.bestSmashed?.mei).toBe('月影');
+    expect(s.bestSmashed?.master).toBe('jozan-1');
   });
 
   it('コンボの倍率', () => {
@@ -288,41 +289,54 @@ describe('良いところの確率表', () => {
 });
 
 describe('等級と名工の急須', () => {
-  it('名工の作は絶品以上だけで、不良品には付かない。作の産地と形になる', () => {
+  it('逸品以上はすべて名工の作で、それより下と不良品には付かない。作の産地と形になる', () => {
     let found = 0;
     for (let i = 0; i < 400_000; i++) {
       const k = kyusuAt('masters', i);
       if (k.master) {
         found++;
-        expect(GRADE_RANK[k.grade]).toBeGreaterThanOrEqual(GRADE_RANK.zeppin);
         const m = MASTERWORKS.find((x) => x.id === k.master)!;
-        expect(m.grades).toContain(k.grade);
+        expect(m.grade).toBe(k.grade);
         expect(k.kiln).toBe(m.kiln);
-        expect(k.look.shape).toBe(m.shape);
+        expect(k.look.form).toBe(m.id);
+        expect(k.kind).toBeNull();
         expect(kyusuLabel(k)).toBe(`${m.maker} ${m.title}`);
       } else {
-        expect(GRADE_RANK[k.grade]).toBeLessThan(GRADE_RANK.zeppin);
+        expect(GRADE_RANK[k.grade]).toBeLessThan(GRADE_RANK.ippin);
       }
     }
-    expect(found).toBeGreaterThan(300);
+    expect(found).toBeGreaterThan(1000);
   });
 
-  it('どの等級にも名工の作が少なくとも 1 つある', () => {
-    for (const g of ['zeppin', 'kokuho', 'maboroshi'] as const) {
-      expect(MASTERWORKS.some((m) => m.grades.includes(g))).toBe(true);
+  it('名工の作は 50 点で、逸品以上のどの等級にも 1 つ以上ある', () => {
+    expect(MASTERWORKS.length).toBe(50);
+    expect(new Set(MASTERWORKS.map((m) => m.id)).size).toBe(50);
+    for (const g of ['ippin', 'meihin', 'zeppin', 'kokuho', 'maboroshi'] as const) {
+      expect(MASTERWORKS.some((m) => m.grade === g)).toBe(true);
     }
   });
 
-  it('宝瓶には取っ手がない', () => {
-    for (let i = 0; i < 5000; i++) {
-      const k = kyusuAt('hohin', i);
-      if (k.look.shape === 'hohin') expect(k.look.handle).toBe('none');
+  it('ふつうの急須は 50 の型のどれか。型の産地・土・形になり、どの型も出る', () => {
+    expect(KINDS.length).toBe(50);
+    expect(new Set(KINDS.map((x) => x.id)).size).toBe(50);
+    const seen = new Set<string>();
+    for (let i = 0; i < 20_000; i++) {
+      const k = kyusuAt('kinds', i);
+      if (k.master) continue;
+      const kd = KINDS.find((x) => x.id === k.kind)!;
+      expect(kd).toBeTruthy();
+      expect(k.kiln).toBe(kd.kiln);
+      expect(k.look.form).toBe(kd.id);
+      if (kd.clays) expect(kd.clays).toContain(k.clayName);
+      expect(kyusuLabel(k).endsWith(kd.name)).toBe(true);
+      seen.add(kd.id);
     }
+    expect(seen.size).toBe(50);
   });
 });
 
 describe('結果の「名のある急須」', () => {
-  it('銘と名工の作だけを、出荷と割ったの区別つきで会った順に残す', () => {
+  it('名工の作だけを、出荷と割ったの区別つきで会った順に残す', () => {
     const st = newRunState();
     const expected: { index: number; shipped: boolean }[] = [];
     for (let i = 0; i < 2000; i++) {
@@ -333,6 +347,6 @@ describe('結果の「名のある急須」', () => {
     }
     expect(expected.length).toBeGreaterThan(10);
     expect(st.named.map((n) => ({ index: n.index, shipped: n.shipped }))).toEqual(expected);
-    for (const n of st.named) expect(n.mei ?? n.master).toBeTruthy();
+    for (const n of st.named) expect(n.master).toBeTruthy();
   });
 });

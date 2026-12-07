@@ -41,7 +41,7 @@ const pour = async (name, cond) => {
         bench.reset();
         bench.present(k, 10, 'slide');
         const c = k.cues;
-        return `${k.kiln} ${k.look.handle} ${k.grade} defect=${k.defect} drip=${c.drip.toFixed(2)} stream=${c.stream.toFixed(2)} ${c.streamKind} flow=${c.flow}`;
+        return `${k.kiln} ${k.look.form} ${k.grade} defect=${k.defect} drip=${c.drip.toFixed(2)} stream=${c.stream.toFixed(2)} ${c.streamKind} flow=${c.flow}`;
       }
     }
     return null;
@@ -71,7 +71,7 @@ const pour = async (name, cond) => {
   console.log(name, found);
 };
 
-await pour('good', (k) => k.grade === 'ryo' && k.kiln === 'tokoname' && k.look.handle === 'side' && k.cues.drip === 0 && k.cues.stream === 0 && k.cues.flow === 0);
+await pour('good', (k) => k.grade === 'ryo' && k.kind === 'tk-maru' && k.cues.drip === 0 && k.cues.stream === 0 && k.cues.flow === 0);
 // 水の筋の 5 段階
 for (const lv of [1, 2, 3, 4, 5]) {
   await pour(`flow-${lv}`, new Function('k', `return k.cues.flow === ${lv} && k.kiln === 'banko' && k.cues.drip === 0`));
@@ -80,6 +80,10 @@ await pour('mizukire', (k) => k.defect === 'mizukire' && k.cues.drip > 0.8 && k.
 await pour('dashi-split', (k) => k.defect === 'dashi' && k.cues.streamKind === 'split' && k.cues.stream > 0.8);
 await pour('dashi-twist', (k) => k.defect === 'dashi' && k.cues.streamKind === 'twist' && k.cues.stream > 0.8);
 await pour('dashi-sputter', (k) => k.defect === 'dashi' && k.cues.streamKind === 'sputter' && k.cues.stream > 0.8);
-await pour('top-handle', (k) => k.look.handle === 'top' && k.grade !== 'defect');
+await pour('top-handle', (k) => ['ar-maru', 'bk-dobin', 'ky-dobin', 'ar-hakkaku'].includes(k.kind) && k.grade !== 'defect');
+// 名工の作：背の高い胴と円錐の蓋・金属の弦・口の高い注ぎ口と冠
+await pour('m-seiji', (k) => k.master === 'mokubei-seiji');
+await pour('m-nyoi', (k) => k.master === 'seifu3-nyoi');
+await pour('m-sengmao', (k) => k.master === 'shidabin-sengmao');
 console.log(errors.length ? errors.join('\n') : 'ブラウザのエラーなし');
 await browser.close();

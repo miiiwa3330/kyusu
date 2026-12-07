@@ -3,6 +3,8 @@
 import * as THREE from 'three';
 import { createRng, type Rng } from '../core/rng';
 import { isPorcelain, type Kyusu } from '../core/kyusu';
+import { FORMS } from './forms';
+import { paintMaster } from './master-paint';
 
 export const TEX_W = 512;
 export const TEX_H = 256;
@@ -402,6 +404,14 @@ export function paintKyusuTexture(k: Kyusu): HTMLCanvasElement {
   if (p === 'tsuru') tsuru(ctx, rng);
   if (p === 'akae') akae(ctx, rng);
   if (p === 'gosai') gosai(ctx, rng);
+  // 名工の作の絵付け。胴の上で丸が丸く見えるよう、縦の倍率を胴の高さと周の長さから決める
+  const spec = FORMS[k.look.form];
+  if (spec.paint) {
+    const H = spec.h * k.look.height;
+    const rMean = (spec.pts.reduce((a, p) => a + p[1], 0) / spec.pts.length) * k.look.width;
+    const asp = (TEX_H - 16) / H / (TEX_W / (2 * Math.PI * rMean));
+    paintMaster(ctx, { W: TEX_W, X: (u) => u * TEX_W, Y: vy, asp }, rng, spec.paint);
+  }
   if (k.cues.crack) crack(ctx, rng);
   if (k.cues.stain) stain(ctx, rng, base);
   if (k.rush) bSticker(ctx);

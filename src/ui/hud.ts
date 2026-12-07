@@ -91,7 +91,7 @@ export class Hud {
     const k = r.kyusu;
     const grade = GRADE_BY_ID[k.grade];
     const tier = GRADE_RANK[k.grade];
-    const name = k.mei ? `銘「${k.mei}」 ${kyusuLabel(k)}` : kyusuLabel(k);
+    const name = kyusuLabel(k);
     let cls: string;
     let stamp: string;
     let amount: string;

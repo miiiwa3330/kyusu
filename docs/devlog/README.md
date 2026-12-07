@@ -18,3 +18,4 @@ summary: 開発の経緯の目次。1 テーマ 1 ファイルで、なぜそう
 | 2026-12-07 | [`entries/2026-12-07-grades-and-reveal.md`](entries/2026-12-07-grades-and-reveal.md) | 9 段の等級・名工の作・札の色が上がる当たりの演出：出る割合・中央値で見る理由・時計を止めても検算が通る理由 |
 | 2026-12-07 | [`entries/2026-12-07-performance.md`](entries/2026-12-07-performance.md) | 古めのスマホのために：CPU を遅くした計測・描画の細かさの自動調整・次の急須を先に作る |
 | 2026-12-07 | [`entries/2026-12-07-yogore-and-good-levels.md`](entries/2026-12-07-yogore-and-good-levels.md) | 汚れの追加・まぎらわしい手がかりの削除・良いところ 10 段階：釣り合いの変化とつまずき |
+| 2026-12-08 | [`entries/2026-12-08-masterworks.md`](entries/2026-12-08-masterworks.md) | 名工の作 50 点を本物の姿に：写真の集め方・使えなかった口・見下ろすカメラと光に合わせた直し・札の取り違え |

@@ -30,7 +30,7 @@ const showWhere = async (name, cond) => {
       if (f(k)) {
         bench.reset();
         bench.present(k, 10, 'slide');
-        return `${k.kiln} ${k.look.shape} ${k.look.handle} ${k.grade} ${JSON.stringify(k.cues)}`;
+        return `${k.kiln} ${k.look.form} ${k.grade} ${JSON.stringify(k.cues)}`;
       }
     }
     return null;
@@ -43,34 +43,7 @@ const showWhere = async (name, cond) => {
 for (const kiln of ['tokoname', 'banko', 'yixing', 'arita', 'bizen', 'kyo', 'kutani']) {
   await showWhere(`kiln-${kiln}`, new Function('k', `return k.kiln === '${kiln}' && k.grade !== 'defect'`));
 }
-for (const shape of ['sekihyo', 'seishi', 'tekkyu', 'hohin']) {
-  await showWhere(`shape-${shape}`, new Function('k', `return k.look.shape === '${shape}' && k.grade !== 'defect'`));
-}
-// 実在の名工の作（絶品以上。出る数が少ないので広く探す）
-await page.evaluate(() => {
-  window.__findMaster = (id) => {
-    const { kyusuAt } = window.__kyusu;
-    for (let s = 0; s < 3000000; s++) {
-      const k = kyusuAt(`m${s}`, 0);
-      if (k.master === id) return k;
-    }
-    return null;
-  };
-});
-for (const id of ['shi-dabin', 'gu-jingzhou', 'chen-mingyuan', 'shao-daheng', 'aoki-mokubei', 'jozan-3', 'jozan-1', 'hui-mengchen', 'mori-yusetsu']) {
-  const label = await page.evaluate((mid) => {
-    const k = window.__findMaster(mid);
-    if (!k) return null;
-    window.__kyusu.bench.reset();
-    window.__kyusu.bench.present(k, 10, 'slide');
-    return `${k.grade} ${k.kiln} ${k.look.shape} ${k.look.handle}`;
-  }, id);
-  await page.waitForTimeout(700);
-  await page.screenshot({ path: path.join(out, `master-${id}.png`), clip: { x: 0, y: 180, width: 390, height: 390 } });
-  console.log('master', id, label);
-}
-await showWhere('handle-top', (k) => k.look.handle === 'top');
-await showWhere('handle-back', (k) => k.look.handle === 'back');
+// 型の一覧と名工の作は tools/shots/kinds.mjs で撮る
 await showWhere('cue-crack', (k) => k.cues.crack);
 await showWhere('cue-lid', (k) => k.cues.lidTilt !== 0);
 await showWhere('cue-warp', (k) => k.cues.warp > 0);
@@ -83,7 +56,7 @@ for (const lv of [1, 2, 3, 4, 5]) {
   await showWhere(`sparkle-${lv}`, new Function('k', `return k.cues.sparkle === ${lv} && k.kiln === 'tokoname'`));
 }
 await showWhere('sparkle-meihin', (k) => k.grade === 'meihin' && k.cues.sparkle >= 3);
-await page.evaluate(() => window.__kyusu.hud.banner('名品！<small>銘「月影」 230,000円</small>', 'g5', 5000));
+await page.evaluate(() => window.__kyusu.hud.banner('名品！<small>230,000円</small>', 'g5', 5000));
 await page.waitForTimeout(500);
 await page.screenshot({ path: path.join(out, 'banner-gold.png') });
 await browser.close();
