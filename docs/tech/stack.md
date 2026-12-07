@@ -13,7 +13,7 @@ summary: 技術スタックと選定理由（2026-12-06。公開先 Cloudflare �
 | ブラウザ | TypeScript ＋ Vite。画面のフレームワークなし | 画面は少なく、DOM を直接書いた方が軽い。遊んでいる間の反応を速くする |
 | 3D | three.js | 割れる演出を本物らしくするため 3D にした（オーナーが参考に挙げたジオード割りも 3D）。物理エンジンは入れず、破片の跳ね方は自前の簡単な剛体の計算（重さを抑えるため） |
 | 音 | Web Audio を直接 | 遅れが少ない。ほとんどは合成音。割れる音だけ CC0 の録音（mp3 を `decodeAudioData` で読み、鳴らすたびに速さと大きさを変える。2026-12-07。[`credits.md`](credits.md)「音」） |
-| 開発サーバー | `@cloudflare/vite-plugin` | `npm run dev` 1 つで画面と Worker と手元の D1 が動く |
+| 開発サーバー | `@cloudflare/vite-plugin` | `npm run dev` 1 つで画面と Worker と手元の D1 が動く。手元のネットワークにも公開して（`server.host: true`）、同じ Wi-Fi のスマホから開ける（2026-12-07 オーナー指定。実機での確かめのため） |
 | テスト | Vitest | core（生成・点数・検算）と API |
 | 画面の確かめ | playwright-core ＋ 手元の Chrome（GPU） | スマホ幅の画面を撮る。ブラウザ本体はダウンロードしない |
 

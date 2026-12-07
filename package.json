@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:local": "vite --host 127.0.0.1",
     "build": "npm run check && vite build",
     "preview": "vite preview",
     "check": "wrangler types >/dev/null && tsc --noEmit && tsc --noEmit -p tsconfig.worker.json",

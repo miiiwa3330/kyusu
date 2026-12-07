@@ -145,7 +145,7 @@ Node 22 以上。`npm install` してから使う。
 
 | 用途 | コマンド |
 |------|----------|
-| 開発サーバー（http://localhost:5173。`/api/*` も同じ口で Worker が受ける） | `npm run dev`（初回は先に `npm run db:migrate` と、`.dev.vars.example` を `.dev.vars` に写す） |
+| 開発サーバー（http://localhost:5173。`/api/*` も同じ口で Worker が受ける） | `npm run dev`（初回は先に `npm run db:migrate` と、`.dev.vars.example` を `.dev.vars` に写す）。同じ Wi-Fi のスマホ用の URL（`Network:`）もログに出る。共有の Wi-Fi では Mac だけで開く `npm run dev:local` |
 | テスト | `npm test` |
 | 型の確認 | `npm run check` |
 | 本番ビルド | `npm run build` |
