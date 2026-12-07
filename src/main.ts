@@ -66,6 +66,25 @@ function updateHoleFinger() {
   holeEl.hidden = false;
 }
 
+/**
+ * 急須を持ったのにまだ注いでいないとき、蓋の上に「右へ傾けて注ぐ」と右向きの矢印を出す。
+ * 注ぎ始めたら消す（そこからは穴を押さえる案内に替わる）。注いだのが COACH_POUR_UNTIL 回になるまで
+ */
+const pourHintEl = $('#pour-hint');
+function updatePourHint() {
+  const show = mode === 'playing' && bench.holding && !bench.tiltPouring && storage.pourTaught < COACH_POUR_UNTIL;
+  const p = show ? bench.holeWorld(holeTmp) : null;
+  if (!p) {
+    pourHintEl.hidden = true;
+    return;
+  }
+  const s = stage.worldToScreen(p);
+  const r = app.getBoundingClientRect();
+  pourHintEl.style.left = `${s.x - r.left}px`;
+  pourHintEl.style.top = `${s.y - r.top}px`;
+  pourHintEl.hidden = false;
+}
+
 /** 指の案内を、急須の上に出す */
 function showCoach() {
   const p = stage.worldToScreen(new THREE.Vector3(0, PED_H + 0.28, 0));
@@ -683,6 +702,7 @@ stage.onUpdate(() => {
   hud.update(dt);
   updateHoleFinger();
   countPour();
+  updatePourHint();
   if (mode !== 'playing') coach.hide();
   else if (!coach.shown && !down && !bench.holding && bench.current) {
     // しばらく割る・出荷がなく、画面にも触れていなければ、指で操作を見せる

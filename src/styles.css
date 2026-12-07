@@ -1226,6 +1226,93 @@ h1 {
   }
 }
 
+/* ───── 急須を持ったときの「右へ傾けて注ぐ」（注ぎ始めたら消える） ───── */
+#pour-hint {
+  position: absolute;
+  z-index: 4;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+
+#pour-hint[hidden] {
+  display: none;
+}
+
+#pour-hint span {
+  position: absolute;
+  left: -60px;
+  top: -92px;
+  width: 120px;
+  text-align: center;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.85);
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.8);
+  animation: pour-hint-in 0.25s ease-out;
+}
+
+#pour-hint b {
+  display: block;
+  font-family: var(--font-brush);
+  font-weight: 400;
+  font-size: 24px;
+  line-height: 1.1;
+  color: var(--mizu);
+}
+
+/* 右へ流れる矢印（線の矢印。白い指は本物の指と重なってまぎらわしいので使わない） */
+.ph-arrow {
+  position: absolute;
+  left: -22px;
+  top: -40px;
+  width: 44px;
+  height: 3px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.8);
+  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.6);
+  animation: pour-hint-arrow 1.1s ease-in-out infinite;
+}
+
+.ph-arrow::after {
+  content: '';
+  position: absolute;
+  right: -2px;
+  top: -6px;
+  width: 12px;
+  height: 12px;
+  border-top: 3px solid rgba(255, 255, 255, 0.8);
+  border-right: 3px solid rgba(255, 255, 255, 0.8);
+  transform: rotate(45deg);
+  border-radius: 1px;
+}
+
+@keyframes pour-hint-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+@keyframes pour-hint-arrow {
+  0% {
+    opacity: 0;
+    transform: translateX(-14px);
+  }
+  25% {
+    opacity: 1;
+  }
+  75% {
+    opacity: 1;
+    transform: translateX(22px);
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(30px);
+  }
+}
+
 /* ───── 蓋の穴を押さえる白い指（押さえている間と、押さえ方の案内） ───── */
 #hole-finger {
   position: absolute;
