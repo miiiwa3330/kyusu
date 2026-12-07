@@ -20,14 +20,13 @@
     { "name": "SCORE_LIMITER", "namespace_id": "2002", "simple": { "limit": 10, "period": 60 } }
   ],
   "observability": { "enabled": true },
-  // 本番。まだ出していない（2026-12-06 時点、オーナーの指示は「コミットまで」）。
-  // 出すときは docs/tech/deploy.md の手順で D1 を作り、database_id を書き換え、RUN_SECRET を wrangler secret で入れる
+  // 本番（2026-12-07 に初めて出した。手順は docs/tech/deploy.md）。RUN_SECRET は wrangler secret で入れてある
   "env": {
     "production": {
       "name": "kyusu",
       "workers_dev": true,
       "d1_databases": [
-        { "binding": "DB", "database_name": "kyusu", "database_id": "REPLACE_WITH_PRODUCTION_D1_ID", "migrations_dir": "migrations" }
+        { "binding": "DB", "database_name": "kyusu", "database_id": "528995bc-759f-4f2d-bcdc-13738a4917e1", "migrations_dir": "migrations" }
       ],
       "ratelimits": [
         { "name": "RUN_LIMITER", "namespace_id": "2001", "simple": { "limit": 30, "period": 60 } },

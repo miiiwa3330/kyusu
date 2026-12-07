@@ -11,7 +11,7 @@
 - **軽い**：遅い端末では描画の細かさを自動で下げる
 - **競う**：今日・歴代の全国ランキングと、結果の画像を X に共有
 
-遊び方の仕様は [`docs/product/game.md`](docs/product/game.md)、docs の地図は [`docs/README.md`](docs/README.md)。**まだ本番には出していない**（出し方は [`docs/tech/deploy.md`](docs/tech/deploy.md)）。
+遊び方の仕様は [`docs/product/game.md`](docs/product/game.md)、docs の地図は [`docs/README.md`](docs/README.md)。本番：**https://kyusu.miiiwa.workers.dev/**（2026-12-07 公開。出し方は [`docs/tech/deploy.md`](docs/tech/deploy.md)）。
 
 ## 手元で動かす
 
