@@ -65,7 +65,7 @@ await page.setContent(`<!doctype html><html><head>
   <div class="k">窯元の検品場</div>
   <h1>急須鑑定</h1>
   <div class="t">割るか、出すか。</div>
-  <div class="d">次々に来る急須を叩いて、注いで鑑定し、<br>不良品は壁へ投げて割る。60秒の検品ゲーム。</div>
+  <div class="d">次々に来る急須を叩いて、注いで鑑定し、<br>不良品は壁へ投げて割る。30秒の検品ゲーム。</div>
   <div class="tags"><b style="background:#d0402a">割る</b><b style="background:#2f5487">出荷</b><b style="background:#efe3c8;color:#2b2018">叩く</b><b style="box-shadow:inset 0 0 0 2px #a9d4f0;color:#a9d4f0">注ぐ</b></div>
 </div>
 </body></html>`);

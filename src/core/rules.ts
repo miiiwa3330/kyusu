@@ -2,13 +2,13 @@
 // 意味と決めた理由は docs/product/game.md。ここを変えたら docs の表も直す
 
 /** 1 回の遊びの長さ */
-export const ROUND_MS = 60_000;
+export const ROUND_MS = 30_000;
 
 /** 判定してから次の急須を判定できるまでの最短（入ってくる動きの長さ）。検算でもこの値で確かめる */
 export const ENTER_MS = 170;
 export const RUSH_ENTER_MS = 60;
 
-/** 1 回で判定できる急須の上限（検算用。60 秒をすべてラッシュの速さで割っても届かない数） */
+/** 1 回で判定できる急須の上限（検算用。30 秒をすべてラッシュの速さで割っても届かない数） */
 export const MAX_ACTIONS = 1000;
 
 export type GradeId =

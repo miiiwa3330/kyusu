@@ -1,4 +1,4 @@
-// 組み立て：タイトル → カウントダウン → 60 秒の検品 → 結果（ランキング・共有）
+// 組み立て：タイトル → カウントダウン → 30 秒の検品 → 結果（ランキング・共有）
 import './styles.css';
 import { Sfx } from './audio/sfx';
 import { DEFAULT_NAME, jstDay, sanitizeName, type RankingPeriod } from './core/api';

@@ -1,7 +1,7 @@
 // スマホ幅（390×844）で画面を撮って確かめる道具。手元の Chrome を使う（playwright-core）。
 // 使い方：npm run dev を立ち上げてから
 //   node tools/shots/run.mjs [URL] [--full]
-//   --full：60 秒を最後まで遊び、結果・ランキング・共有の画面まで撮る
+//   --full：30 秒を最後まで遊び、結果・ランキング・共有の画面まで撮る
 // 画像は tools/shots/out/（コミットしない）。ブラウザのエラーも一覧で出す
 import { chromium } from 'playwright-core';
 import { mkdir } from 'node:fs/promises';

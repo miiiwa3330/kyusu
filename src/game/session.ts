@@ -1,4 +1,4 @@
-// 1 回の遊び（60 秒）の進行。描画・音・画面には hooks で出来事を渡すだけ
+// 1 回の遊び（30 秒）の進行。描画・音・画面には hooks で出来事を渡すだけ
 import { isRushStart, kyusuAt, type Kyusu } from '../core/kyusu';
 import { applyDecision, newRunState, type Action, type Decision, type RunState, type StepResult } from '../core/run';
 import { ENTER_MS, ROUND_MS, RUSH_ENTER_MS } from '../core/rules';

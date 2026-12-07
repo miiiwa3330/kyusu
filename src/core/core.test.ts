@@ -194,9 +194,9 @@ describe('記録の確かめ', () => {
 });
 
 describe('釣り合い（手がかりを見る価値があるか）', () => {
-  // 作戦ごとに、60 秒で判定できる数（速さ）も変えて点を比べる。
-  // 連打（見ない）は 1 個 0.25 秒＝約 220 個、音だけで決める（叩いて即判定）は約 0.6 秒＝100 個、
-  // 見た目と音を読むのは約 1.3 秒＝45 個として計算する（実際の速さは人による。目安）。
+  // 作戦ごとに、30 秒で判定できる数（速さ）も変えて点を比べる。
+  // 連打（見ない）は 1 個 0.25 秒＝約 110 個、音だけで決める（叩いて即判定）は約 0.6 秒＝50 個、
+  // 見た目と音を読むのは約 1.3 秒＝23 個として計算する（実際の速さは人による。目安）。
   // 幻（1 億円）のようなまれな大当たりがあるので、平均は数回の大当たりで大きく揺れる。
   // ふつうの 1 回の手応えは中央値で比べ、平均は参考に出す（2026-12-07。docs/product/game.md「釣り合い」）
   const play = (strategy: (k: Kyusu) => Decision, count: number) => {
@@ -214,23 +214,24 @@ describe('釣り合い（手がかりを見る価値があるか）', () => {
     return { mean: Math.round(xs.reduce((a, b) => a + b, 0) / runs), median: xs[runs / 2]! };
   };
   const looksBad = (k: Kyusu) => k.cues.crack || k.cues.lidTilt !== 0 || k.cues.warp > 0 || k.cues.chip;
-  const smashSpam = play(() => 'smash', 220);
-  const shipSpam = play(() => 'ship', 220);
-  const soundOnly = play((k) => (k.rush || k.cues.dull ? 'smash' : 'ship'), 100);
-  const readCues = play((k) => (k.rush || k.cues.dull || looksBad(k) ? 'smash' : 'ship'), 45);
-  // 見た目と音で怪しくないものだけ注いで確かめる（注ぐと 1 個 2 秒ほどかかる。平均 1.6 秒として 37 個）
+  const smashSpam = play(() => 'smash', 110);
+  const shipSpam = play(() => 'ship', 110);
+  const soundOnly = play((k) => (k.rush || k.cues.dull ? 'smash' : 'ship'), 50);
+  const readCues = play((k) => (k.rush || k.cues.dull || looksBad(k) ? 'smash' : 'ship'), 23);
+  // 見た目と音で怪しくないものだけ注いで確かめる（注ぐと 1 個 2 秒ほどかかる。平均 1.6 秒として 19 個）
   const pourBad = (k: Kyusu) => k.cues.drip > 0.45 || k.cues.stream > 0.45 || k.cues.leak > 0.3;
-  const readAndPour = play((k) => (k.rush || k.cues.dull || looksBad(k) || pourBad(k) ? 'smash' : 'ship'), 37);
-  const perfect = play((k) => (k.grade === 'defect' ? 'smash' : 'ship'), 45);
+  const readAndPour = play((k) => (k.rush || k.cues.dull || looksBad(k) || pourBad(k) ? 'smash' : 'ship'), 19);
+  const perfect = play((k) => (k.grade === 'defect' ? 'smash' : 'ship'), 23);
 
   it('見ずに連打してもほとんど稼げず、手がかりを読むほど稼げる', () => {
     console.info('平均と中央値', { smashSpam, shipSpam, soundOnly, readCues, readAndPour, perfect });
-    // 割る連打は B品の山（割り放題）の分だけ少し残る。読む遊び方の 1/5 未満ならよい
-    expect(smashSpam.median).toBeLessThan(readCues.median / 5);
+    // 割る連打は B品の山（割り放題）の分だけ少し残る。読む遊び方の 1/3 未満ならよい
+    // （60 秒のときは 1/5 未満。30 秒は読んで稼げる分が減り、割り放題の分の割合が上がった）
+    expect(smashSpam.median).toBeLessThan(readCues.median / 3);
     // 出荷の連打は、ふつうは大きく損をする（ごくまれに大当たりを引いて勝つことはある）
     expect(shipSpam.median).toBeLessThan(0);
     expect(shipSpam.mean).toBeLessThan(0);
-    expect(readCues.median).toBeGreaterThan(100_000);
+    expect(readCues.median).toBeGreaterThan(50_000);
     expect(perfect.median).toBeGreaterThan(readCues.median);
   });
 
