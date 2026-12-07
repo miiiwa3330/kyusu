@@ -90,7 +90,7 @@ export function comboMultiplier(combo: number): number {
   return mul;
 }
 
-export type DefectId = 'hibi' | 'futa' | 'yugami' | 'kake' | 'mizukire' | 'dashi';
+export type DefectId = 'hibi' | 'futa' | 'yugami' | 'kake' | 'yogore' | 'mizukire' | 'dashi';
 
 export interface DefectRule {
   id: DefectId;
@@ -112,6 +112,9 @@ export const DEFECTS: readonly DefectRule[] = [
   { id: 'futa', name: '蓋の合わせ不良', weight: 16, visible: 0.4, dull: 0.25 },
   { id: 'yugami', name: '胴の歪み', weight: 16, visible: 0.7, dull: 0.2 },
   { id: 'kake', name: '注ぎ口の欠け', weight: 16, visible: 0.8, dull: 0.15 },
+  // 汚れ：胴の片側に、縁のくっきりした釉や土のはね・黒い点・こすれ跡。表面だけなので音は良品と同じ
+  // （2026-12-07 オーナー決定。見える確率 0.85 は AI の仮）
+  { id: 'yogore', name: '汚れ', weight: 16, visible: 0.85, dull: 0.06 },
   { id: 'mizukire', name: '水切れ不良', weight: 10, visible: 0, dull: 0.06 },
   { id: 'dashi', name: '水の出の乱れ', weight: 10, visible: 0, dull: 0.06 },
 ];
@@ -125,10 +128,6 @@ export const POUR = {
   defect: [0.55, 1] as const,
   /** 注ぎ口の欠けは、水の筋も少し乱れる（欠けが見えなくても、注げば分かることがある） */
   kakeStream: [0.4, 0.75] as const,
-  /** 良い急須でも、雫が 1 滴垂れる・筋が少し揺れる確率と強さ（まぎらわしさ） */
-  goodDrip: 0.08,
-  goodStream: 0.08,
-  goodRange: [0.1, 0.28] as const,
 };
 
 /**
@@ -138,39 +137,53 @@ export const POUR = {
 export const SEAL = {
   /** 蓋の合わせ不良の漏れの強さ */
   defect: [0.45, 1] as const,
-  /** 良い急須でも、止まるまで少しかかる確率と強さ（まぎらわしさ。止まりはする） */
-  goodSlow: 0.06,
-  goodRange: [0.1, 0.25] as const,
 };
 
-/** 水の筋が特に細くまっすぐで、金色にきらめく確率（良い品の気配。注いだときだけ見える） */
-export const FINE_STREAM: Record<GradeId, number> = {
-  defect: 0,
-  nami: 0,
-  ryo: 0.03,
-  jouhin: 0.12,
-  ippin: 0.35,
-  meihin: 0.9,
-  zeppin: 1,
-  kokuho: 1,
-  maboroshi: 1,
+/**
+ * 良いところの段階（0 = ふつう、1〜10 = 良さの段階。10 がいちばん良い）。
+ * 等級ごとに、段階 1〜10 が出る確率（%）を並べる。残りは 0（ふつう）。
+ * 3 つとも 2026-12-07 オーナー決定で 10 段階にした（はじめは 5 段階）。確率は AI の仮（docs/product/game.md「良いところ」）
+ */
+export const GOOD_LEVELS = 10;
+export type LevelOdds = readonly number[];
+
+/** 見た目のきらめき（胴のまわりの光。上の段階は後光・光の柱まで出る） */
+export const SPARKLE_ODDS: Record<GradeId, LevelOdds> = {
+  defect: [3, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+  nami: [5, 2, 0, 0, 0, 0, 0, 0, 0, 0],
+  ryo: [8, 5, 2, 0, 0, 0, 0, 0, 0, 0],
+  jouhin: [10, 10, 6, 3, 1, 0, 0, 0, 0, 0],
+  ippin: [5, 10, 15, 15, 8, 3, 1, 0, 0, 0],
+  meihin: [0, 3, 7, 12, 20, 20, 12, 5, 1, 0],
+  zeppin: [0, 0, 0, 5, 10, 20, 25, 20, 10, 2],
+  kokuho: [0, 0, 0, 0, 0, 5, 15, 30, 30, 20],
+  maboroshi: [0, 0, 0, 0, 0, 0, 0, 0, 0, 100],
 };
 
-/** 良い急須でも鈍い音がする確率（まぎらわしさ） */
-export const GOOD_DULL = 0.06;
-/** 窯変（焼きむら）の模様が出る確率。不良ではない。まぎらわしさ */
-export const KILN_SPOTS = 0.18;
-/** きらめき（良い品の気配）が出る確率 */
-export const SPARKLE: Record<GradeId, number> = {
-  defect: 0.02,
-  nami: 0.02,
-  ryo: 0.06,
-  jouhin: 0.12,
-  ippin: 0.3,
-  meihin: 0.6,
-  zeppin: 0.75,
-  kokuho: 0.85,
-  maboroshi: 1,
+/** 叩いた音の響き（長く澄んで残るほど上。上の段階は鐘のような和音になる）。鈍い音の急須は 0 */
+export const RING_ODDS: Record<GradeId, LevelOdds> = {
+  defect: [5, 1, 0, 0, 0, 0, 0, 0, 0, 0],
+  nami: [15, 5, 1, 0, 0, 0, 0, 0, 0, 0],
+  ryo: [18, 12, 5, 2, 0, 0, 0, 0, 0, 0],
+  jouhin: [12, 15, 12, 6, 2, 0, 0, 0, 0, 0],
+  ippin: [5, 10, 15, 18, 15, 8, 3, 1, 0, 0],
+  meihin: [0, 3, 7, 12, 18, 20, 15, 8, 2, 0],
+  zeppin: [0, 0, 0, 3, 8, 15, 25, 25, 15, 4],
+  kokuho: [0, 0, 0, 0, 0, 5, 10, 25, 35, 25],
+  maboroshi: [0, 0, 0, 0, 0, 0, 0, 0, 0, 100],
+};
+
+/** 注いだ水の筋の美しさ（細く・金色に・虹色に光るほど上）。筋の乱れる不良（水の出・欠け）は 0 */
+export const FLOW_ODDS: Record<GradeId, LevelOdds> = {
+  defect: [3, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+  nami: [6, 3, 1, 0, 0, 0, 0, 0, 0, 0],
+  ryo: [10, 8, 4, 1, 0, 0, 0, 0, 0, 0],
+  jouhin: [10, 12, 10, 6, 2, 0, 0, 0, 0, 0],
+  ippin: [4, 8, 14, 16, 14, 8, 3, 1, 0, 0],
+  meihin: [0, 0, 4, 8, 15, 22, 22, 15, 6, 1],
+  zeppin: [0, 0, 0, 0, 5, 12, 25, 28, 20, 5],
+  kokuho: [0, 0, 0, 0, 0, 0, 10, 25, 35, 30],
+  maboroshi: [0, 0, 0, 0, 0, 0, 0, 0, 0, 100],
 };
 
 /** 割り放題（B品の山）：最初の何個目から、何個おきに、何個続くか */

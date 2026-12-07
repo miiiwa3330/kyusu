@@ -167,8 +167,13 @@ export class Sfx {
     return !!this.ctx && !this.muted;
   }
 
-  /** 叩く：澄んだ音（良い）／鈍い音（ひびの疑い） */
-  tap(dull: boolean, kind: Kind) {
+  /**
+   * 叩く：澄んだ音（良い）／鈍い音（ひびの疑い）。
+   * ring は響きの段階（0〜10。2026-12-07 オーナー指定で 10 段階・えげつなく）：
+   * 上がるほど余韻が長く（1.1 秒 → 約 6 秒）、4 から少しずれた音を重ねて余韻がわんわん揺れ、
+   * 6 から 5 度と 8 度の和音、8 から寺の鐘のような低い「ゴーン」、10 は高い倍音の合唱がふくらむ
+   */
+  tap(dull: boolean, kind: Kind, ring = 0) {
     if (!this.ready) return;
     const t = this.ctx!.currentTime + 0.005;
     const dest = this.out(0, 0.9);
@@ -178,13 +183,78 @@ export class Sfx {
       this.tone(t, f, 0.5, 0.07, dest);
       this.tone(t, f * 2.1, 0.2, 0.045, dest);
       this.hiss(t, 0.06, 0.35, 'lowpass', 900, 1, dest);
-    } else {
-      const f = (kind === 'porcelain' ? 1650 : 1180) * (0.94 + Math.random() * 0.12);
-      this.tone(t, f, 0.36, 1.1, dest);
-      this.tone(t, f * 2.71, 0.17, 0.7, dest);
-      this.tone(t, f * 5.15, 0.08, 0.4, dest);
-      this.tone(t, f * 8.93, 0.04, 0.22, dest);
+      return;
     }
+    const f = (kind === 'porcelain' ? 1650 : 1180) * (0.94 + Math.random() * 0.12);
+    const len = 1.1 * (1 + 0.45 * ring);
+    // 音を重ねるほど大きくなりすぎないよう、上の段階は 1 つ 1 つを少し小さくする
+    const g = ring >= 6 ? 0.8 : 1;
+    this.tone(t, f, (0.36 + 0.015 * Math.min(ring, 5)) * g, len, dest);
+    this.tone(t, f * 2.71, 0.17 * g, 0.7 * (1 + 0.35 * ring), dest);
+    this.tone(t, f * 5.15, 0.08 * g, 0.4 * (1 + 0.25 * ring), dest);
+    this.tone(t, f * 8.93, (0.04 + 0.004 * ring) * g, 0.22 * (1 + 0.25 * ring), dest);
+    // 4 から：少しずれた音でうなり（いい器の鳴り）
+    if (ring >= 4) this.tone(t, f * 1.004, (0.08 + 0.015 * (ring - 4)) * g, len * 0.95, dest);
+    // 6 から：5 度と 8 度が鳴って和音になる
+    if (ring >= 6) {
+      this.tone(t + 0.02, f * 1.5, 0.05 + 0.01 * (ring - 6), len * 0.8, dest);
+      this.tone(t + 0.04, f * 2, 0.04 + 0.01 * (ring - 6), len * 0.7, dest);
+    }
+    // 8 から：寺の鐘のような低い「ゴーン」
+    if (ring >= 8) {
+      this.tone(t, f / 4, 0.22, len, dest);
+      this.tone(t, (f / 4) * 1.007, 0.12, len * 0.9, dest);
+      this.tone(t, f / 2, 0.1, len * 0.8, dest);
+    }
+    // 10：高い倍音の合唱が、ゆっくりふくらんで消える
+    if (ring >= 10) {
+      for (const [m, d] of [
+        [3, 0.997],
+        [3, 1.003],
+        [4, 1],
+        [6, 0.998],
+        [6, 1.002],
+      ] as const) {
+        this.swell(t, f * m * d, 0.025, 0.7, len * 0.9, dest);
+      }
+    }
+  }
+
+  /** ゆっくりふくらんで、ゆっくり消える音（響きのいちばん上の合唱） */
+  private swell(at: number, freq: number, gain: number, attack: number, dur: number, dest: AudioNode) {
+    const ctx = this.ctx!;
+    if (freq > ctx.sampleRate * 0.45) return;
+    const o = ctx.createOscillator();
+    o.frequency.setValueAtTime(freq, at);
+    const gn = ctx.createGain();
+    gn.gain.setValueAtTime(0.0001, at);
+    gn.gain.exponentialRampToValueAtTime(gain, at + attack);
+    gn.gain.exponentialRampToValueAtTime(0.0001, at + dur);
+    o.connect(gn).connect(dest);
+    o.start(at);
+    o.stop(at + dur + 0.05);
+  }
+
+  /** 見た目のきらめきが 7 以上の急須が台に乗ったとき：上へ駆け上がる「シャラララン」。段階で音の数と高さが増える */
+  shimmer(level: number) {
+    if (!this.ready || level < 7) return;
+    const t = this.ctx!.currentTime + 0.02;
+    const dest = this.out(0, 1);
+    const notes = 5 + (level - 7) * 3;
+    const base = 1568;
+    const scale = [0, 2, 4, 7, 9];
+    for (let i = 0; i < notes; i++) {
+      const step = scale[i % 5]! + 12 * Math.floor(i / 5);
+      this.tone(t + i * 0.045, base * Math.pow(2, step / 12), 0.05, 0.5 + (level - 7) * 0.2, dest);
+    }
+  }
+
+  /** 水の筋が 7 以上のとき、注いでいる間にときどき鳴る小さなきらめきの音 */
+  glint(level: number) {
+    if (!this.ready) return;
+    const t = this.ctx!.currentTime + 0.005;
+    const f = 2600 + Math.random() * 1800 + (level - 7) * 300;
+    this.tone(t, f, 0.025 + 0.006 * (level - 7), 0.35, this.out(Math.random() * 0.6 - 0.3, 1));
   }
 
   /** 録音を 1 つ鳴らす。同じものが続かないように選ぶ */
@@ -373,6 +443,26 @@ export class Sfx {
     const dest = this.out((Math.random() - 0.5) * 0.6, 0.4);
     this.tone(t, f, 0.05, 0.08, dest, 'square');
     this.tone(t, f * 1.5, 0.03, 0.12, dest, 'sine');
+  }
+
+  /** 札が売上に届いた：紙の「ぱさっ」 */
+  bill() {
+    if (!this.ready) return;
+    const t = this.ctx!.currentTime;
+    const dest = this.out((Math.random() - 0.5) * 0.6, 0.3);
+    this.hiss(t, 0.05, 0.22, 'bandpass', 3200 + Math.random() * 1200, 0.9, dest, 0.004);
+    this.hiss(t + 0.03, 0.04, 0.12, 'highpass', 5000, 0.7, dest, 0.003);
+  }
+
+  /** 札束が売上に届いた：重い「どさっ」と、紙のこすれ */
+  bundle() {
+    if (!this.ready) return;
+    const t = this.ctx!.currentTime;
+    const dest = this.out((Math.random() - 0.5) * 0.4, 0.35);
+    this.tone(t, 150, 0.35, 0.14, dest, 'sine', 55);
+    this.hiss(t, 0.08, 0.3, 'lowpass', 900, 0.8, dest, 0.002);
+    this.hiss(t + 0.01, 0.06, 0.14, 'bandpass', 2600, 1, dest, 0.003);
+    this.tone(t + 0.02, 2900 + Math.random() * 600, 0.025, 0.1, dest, 'square');
   }
 
   /**

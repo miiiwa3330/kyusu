@@ -76,6 +76,5 @@ const run = async (name, cond) => {
 
 await run('good', (k) => k.grade === 'ryo' && k.cues.leak === 0 && k.cues.stream === 0 && k.cues.drip === 0 && k.kiln === 'tokoname');
 await run('futa', (k) => k.defect === 'futa' && k.cues.leak > 0.85 && k.cues.lidTilt === 0);
-await run('good-slow', (k) => k.grade !== 'defect' && k.cues.leak > 0.15 && k.cues.stream === 0);
 console.log(errors.length ? errors.join('\n') : 'ブラウザのエラーなし');
 await browser.close();

@@ -16,7 +16,7 @@ import { PED_H, Stage } from './render/stage';
 import { paintKyusuTexture } from './render/texture';
 import { COACH_IDLE_MS, COACH_POUR_UNTIL, COACH_TOUCH_QUIET_MS, Coach } from './ui/coach';
 import { Hud } from './ui/hud';
-import { BigReveal, climbMs, climbTag, flyCoins, type RevealFx } from './ui/reveal';
+import { BigReveal, climbMs, climbTag, flyMoney, type MoneyKind, type RevealFx } from './ui/reveal';
 import { renderShareImage, xIntentUrl } from './ui/share';
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector<T>(sel)!;
@@ -107,7 +107,18 @@ function countPour() {
 
 sfx.setMuted(storage.muted);
 bench.onImpact = (e) => sfx.bounce(e.speed, e.size, e.x);
-bench.onPour = (flow, rough) => sfx.pour(flow, rough);
+bench.onPour = (flow, rough) => {
+  sfx.pour(flow, rough);
+  // 水の筋が 7 以上：注いでいる間、ときどき小さなきらめきの音
+  const lv = bench.current?.kyusu.cues.flow ?? 0;
+  if (lv >= 7 && flow > 0.3 && Math.random() < 0.06 + 0.04 * (lv - 7)) sfx.glint(lv);
+};
+// 見た目のきらめきが 7 以上の急須が台に乗ったら音、9・10 は画面のふちも光らせる
+bench.onAura = (level) => {
+  app.classList.toggle('aura9', level === 9);
+  app.classList.toggle('aura10', level >= 10);
+  if (level >= 7) sfx.shimmer(level);
+};
 bench.onDrip = (size) => sfx.drip(size);
 bench.onPutDown = () => sfx.land(false);
 
@@ -136,20 +147,39 @@ const fx: RevealFx = {
   flash: (st, c) => hud.flash(st, c),
 };
 
-/** 等級ごとに売上へ飛ばす小判の数（並品 … 幻） */
-const COINS_BY_TIER = [0, 0, 1, 3, 6, 10, 16, 20, 24];
+/**
+ * 出荷したとき売上へ飛ばすお金：等級ごとの小判・札・札束の数（不良品・並品 … 幻）。
+ * 高い等級ほど札と札束が増える（2026-12-07 オーナー指定で札と札束を足した。数は AI の仮）
+ */
+const MONEY_BY_TIER: readonly Partial<Record<MoneyKind, number>>[] = [
+  {},
+  {},
+  { coin: 1 },
+  { coin: 3, bill: 1 },
+  { coin: 5, bill: 3 },
+  { coin: 6, bill: 6, bundle: 1 },
+  { coin: 8, bill: 8, bundle: 3 },
+  { coin: 10, bill: 12, bundle: 6 },
+  { coin: 12, bill: 16, bundle: 12 },
+];
 
 /** 台の上の急須の画面の位置（小判の飛び出す所） */
 function kyusuScreenPos() {
   return stage.worldToScreen(new THREE.Vector3(0, PED_H + 0.25, 0));
 }
 
-function coinsTo(n: number) {
-  if (n <= 0) return;
-  let arrived = 0;
-  flyCoins(app, kyusuScreenPos(), hud.scoreTarget, n, () => {
+function moneyTo(counts: Partial<Record<MoneyKind, number>>) {
+  if (!Object.values(counts).some((n) => n > 0)) return;
+  let coins = 0;
+  let bills = 0;
+  flyMoney(app, kyusuScreenPos(), hud.scoreTarget, counts, (kind) => {
     // 届いた音は数を間引く（重なりすぎないように）
-    if (arrived++ % 2 === 0) sfx.coin();
+    if (kind === 'coin' && coins++ % 2 === 0) sfx.coin();
+    else if (kind === 'bill' && bills++ % 2 === 0) sfx.bill();
+    else if (kind === 'bundle') {
+      sfx.bundle();
+      hud.bumpScore();
+    }
   });
 }
 
@@ -242,15 +272,48 @@ function onPresent(k: Kyusu, enterMs: number, rushStart: boolean) {
   // 次の急須の形を、手の空いたときに作っておく
   if (session) bench.prepare(kyusuAt(session.seed, k.index + 1));
   setTimeout(() => sfx.land(k.cues.lidTilt !== 0), enterMs);
-  if (rushStart) {
-    sfx.rush();
-    hud.banner('B品の山！<small>ぜんぶ割っていい</small>', 'rush', 900);
-    app.classList.add('rush');
-    vibrate([20, 40, 20]);
-  } else if (!k.rush) app.classList.remove('rush');
+  if (rushStart) playRushStart();
+  else if (!k.rush) app.classList.remove('rush');
 }
 
+/** B品の山が始まった */
+function playRushStart() {
+  sfx.rush();
+  hud.banner('B品の山！<small>ぜんぶ割っていい</small>', 'rush', 900);
+  app.classList.add('rush');
+  vibrate([20, 40, 20]);
+}
+
+/**
+ * 判定の演出が使う、遊びの進行の口。遊んでいる間は session につなぐ。
+ * 開発用の図鑑（src/dev/catalog.ts）は、遊ばずに演出だけを見せるため、仮のものを渡す
+ */
+interface FxHost {
+  /** いまの売上 */
+  score(): number;
+  /** 大当たりの演出のあいだ、時計を止める・動かす */
+  freeze(ms: number): void;
+  unfreeze(): void;
+  frozen(): boolean;
+  /** 演出が終わったときに、札と売上を出してよいか */
+  live(): boolean;
+}
+
+const playHost: FxHost = {
+  score: () => session?.state.score ?? 0,
+  freeze: (ms) => session?.freeze(ms),
+  unfreeze: () => session?.unfreeze(),
+  frozen: () => !!session?.frozen,
+  live: () => mode === 'playing' && !!session,
+};
+
 function onDecided(r: StepResult) {
+  playDecision(r, playHost);
+  if (session!.index >= 3) $('#hint').style.opacity = '0';
+}
+
+/** 判定したあとの演出（割れる・出荷・札・小判・当たり・コンボ・フィーバー） */
+function playDecision(r: StepResult, h: FxHost) {
   const k = r.kyusu;
   const grade = GRADE_BY_ID[k.grade];
   const tier = GRADE_RANK[k.grade];
@@ -277,13 +340,13 @@ function onDecided(r: StepResult) {
             hud.banner(`${grade.name}を割った…<small>${esc(k.mei ? `銘「${k.mei}」 ` : '')}${yen(k.value)}円</small>`, 'sad', 1700);
             sfx.oops(true);
           } else sfx.oops(false);
-        } else if (!k.rush && r.correct) coinsTo(2);
+        } else if (!k.rush && r.correct) moneyTo({ coin: 2 });
       },
     });
   } else {
     // 絶品以上は、遊びの時計を止めて画面いっぱいに見せる（そのあいだ急須は台の上で回る）
     const freeze = r.outcome === 'ship-good' ? (REVEAL_FREEZE_MS[k.grade] ?? 0) : 0;
-    if (freeze && session) session.freeze(freeze);
+    if (freeze) h.freeze(freeze);
     bench.ship(freeze);
     sfx.ship(r.correct, r.combo);
     if (r.outcome === 'ship-defect') {
@@ -295,12 +358,12 @@ function onDecided(r: StepResult) {
       coach.hide();
       // 札と売上は、演出が終わってから出す（うしろに透けて、先に額が見えてしまわないように）
       void reveal.play(k, r.delta, r.mul, fx).then(() => {
-        session?.unfreeze();
+        h.unfreeze();
         bench.endShowcase();
-        if (mode !== 'playing' || !session) return;
+        if (!h.live()) return;
         hud.addTag(r);
-        hud.setScore(session.state.score, r.delta);
-        coinsTo(COINS_BY_TIER[tier] ?? 0);
+        hud.setScore(h.score(), r.delta);
+        moneyTo(MONEY_BY_TIER[tier] ?? {});
       });
     } else {
       // 逸品・名品：止めずに、短く大きく
@@ -314,7 +377,7 @@ function onDecided(r: StepResult) {
           vibrate(big ? [20, 30, 20, 30, 60] : [20, 30, 40]);
         }, climbMs(tier) + 60);
       }
-      coinsTo(COINS_BY_TIER[tier] ?? 0);
+      moneyTo(MONEY_BY_TIER[tier] ?? {});
     }
   }
   if (!reveal.active) {
@@ -323,15 +386,15 @@ function onDecided(r: StepResult) {
       void climbTag(tag, tier, fx);
       // 売上の数字は、札が上がりきってから動かす
       // （そのあいだに次を判定しても数字が戻らないよう、その時点の売上を出す）
-      setTimeout(() => mode === 'playing' && session && hud.setScore(session.state.score, r.delta), climbMs(tier));
-    } else hud.setScore(session!.state.score, r.delta);
+      setTimeout(() => h.live() && hud.setScore(h.score(), r.delta), climbMs(tier));
+    } else hud.setScore(h.score(), r.delta);
   }
   hud.setCombo(r.combo, r.mul);
   // フィーバー（売上 ×3）に入った・抜けた
   const fever = r.mul >= 3;
   if (fever && !app.classList.contains('fever')) {
     sfx.fever();
-    if (!freezeActive()) hud.banner('フィーバー！<small>売上 ×3</small>', 'g5', 900);
+    if (!reveal.active && !h.frozen()) hud.banner('フィーバー！<small>売上 ×3</small>', 'g5', 900);
   }
   app.classList.toggle('fever', fever);
   const step = COMBO_STEPS.findIndex((st) => st.at === r.combo && st.at > 0);
@@ -339,11 +402,7 @@ function onDecided(r: StepResult) {
     sfx.comboUp(step);
     if (tier < GRADE_RANK.ippin && !fever) hud.banner(`${r.combo}コンボ<small>売上 ×${r.mul}</small>`, '', 600);
   }
-  if (session!.index >= 3) $('#hint').style.opacity = '0';
 }
-
-/** 大当たりの演出の途中か */
-const freezeActive = () => reveal.active || !!session?.frozen;
 
 async function onEnd(state: RunState, actions: Action[]) {
   mode = 'result';
@@ -524,9 +583,25 @@ function tapKyusu() {
   if (mode === 'playing') k = session?.current ?? null;
   else if (mode === 'title') k = bench.current?.kyusu ?? null;
   if (!k || !bench.current) return;
-  sfx.tap(k.cues.dull, soundKind(k));
+  const ring = k.cues.dull ? 0 : k.cues.ring;
+  sfx.tap(k.cues.dull, soundKind(k), ring);
   bench.tap();
-  hud.onomatopoeia(k.cues.dull);
+  hud.onomatopoeia(k.cues.dull, ring);
+  ringFx(ring);
+}
+
+/**
+ * 響きの上の段階の演出（2026-12-07 オーナー指定「えげつなく」）：波紋の輪、7 から画面の揺れ、8 から振動、
+ * 9 から台を照らす光が一瞬強くなる。画面全体の点滅はしない
+ */
+function ringFx(ring: number) {
+  if (ring < 2) return;
+  const p = kyusuScreenPos();
+  const r = app.getBoundingClientRect();
+  hud.ringWaves(p.x - r.left, p.y - r.top, ring);
+  if (ring >= 7) stage.shake(0.02 * (ring - 6));
+  if (ring >= 8) vibrate(ring >= 10 ? [30, 40, 30, 40, 90] : [20, 40, 40]);
+  if (ring >= 9) bench.flare(ring >= 10 ? 4 : 2.5);
 }
 
 // 画面：タップで叩く。指を置いたまま動かすと急須を持ち、注ぎ口の側（右）へ押すと傾いて注げる。
@@ -752,3 +827,12 @@ if (import.meta.env.DEV) (window as unknown as { __kyusu: unknown }).__kyusu = {
     kyusuAt,
     holdTitle: () => (holdTitle = true),
   };
+
+// 開発用の図鑑：http://localhost:5173/?catalog で、評価項目・急須の種類・演出を一覧から見る。本番のビルドには入らない
+if (import.meta.env.DEV && new URLSearchParams(location.search).has('catalog')) {
+  void import('./dev/catalog').then(({ openCatalog }) => {
+    holdTitle = true;
+    show(null);
+    openCatalog({ app, stage, bench, hud, sfx, playDecision, playRushStart, tap: tapKyusu, pressHole });
+  });
+}

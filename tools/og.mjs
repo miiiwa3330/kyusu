@@ -30,7 +30,7 @@ const shot = await game.evaluate(async () => {
   let k;
   for (let i = 0; i < 5000; i++) {
     k = kyusuAt('og', i);
-    if (k.kiln === 'tokoname' && k.clayName === '朱泥' && k.look.shape === 'maru' && k.look.handle === 'side' && k.grade === 'ryo' && !k.cues.spots) break;
+    if (k.kiln === 'tokoname' && k.clayName === '朱泥' && k.look.shape === 'maru' && k.look.handle === 'side' && k.grade === 'ryo') break;
   }
   bench.reset();
   stage.setViewShift(-20);

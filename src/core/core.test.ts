@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createRng, hashString } from './rng';
 import { MASTERWORKS, isRush, kyusuAt, kyusuLabel } from './kyusu';
 import { applyDecision, newRunState, replayRun, validateActions, type Action, type Decision } from './run';
-import { CLAIM_PENALTY, ENTER_MS, GRADES, GRADE_RANK, ROUND_MS, SMASH_REWARD, WASTE_PENALTY, comboMultiplier } from './rules';
+import { CLAIM_PENALTY, ENTER_MS, FLOW_ODDS, GOOD_LEVELS, GRADES, GRADE_RANK, RING_ODDS, ROUND_MS, SMASH_REWARD, SPARKLE_ODDS, WASTE_PENALTY, comboMultiplier } from './rules';
 import type { Kyusu } from './kyusu';
 
 describe('rng', () => {
@@ -68,11 +68,30 @@ describe('急須の生成', () => {
         if (firstRush < 0) firstRush = i;
         const k = kyusuAt('r', i);
         expect(k.grade).toBe('defect');
-        expect(k.cues.crack || k.cues.lidTilt !== 0 || k.cues.warp > 0 || k.cues.chip).toBe(true);
+        expect(k.cues.crack || k.cues.lidTilt !== 0 || k.cues.warp > 0 || k.cues.chip || k.cues.stain).toBe(true);
       }
     }
     expect(firstRush).toBeGreaterThanOrEqual(10);
     expect(firstRush).toBeLessThanOrEqual(14);
+  });
+
+  it('汚れは汚れの不良だけに付き、良品には付かない。音は良品と同じくらいしか鈍くならない', () => {
+    let yogore = 0;
+    let seen = 0;
+    let dull = 0;
+    for (let i = 0; i < 6000; i++) {
+      const k = kyusuAt('yogore', i);
+      if (k.cues.stain) expect(k.defect).toBe('yogore');
+      if (k.defect === 'yogore' && !k.rush) {
+        yogore++;
+        if (k.cues.stain) seen++;
+        if (k.cues.dull) dull++;
+      }
+    }
+    expect(yogore).toBeGreaterThan(200);
+    expect(seen / yogore).toBeGreaterThan(0.75);
+    expect(seen / yogore).toBeLessThan(0.95);
+    expect(dull / yogore).toBeLessThan(0.12);
   });
 
   it('水切れ・水の出の不良は、見た目に出ず、注いだときの手がかりだけを持つ', () => {
@@ -82,14 +101,15 @@ describe('急須の生成', () => {
       if (k.defect === 'mizukire' || k.defect === 'dashi') {
         seen++;
         expect(k.rush).toBe(false);
-        expect(k.cues.crack || k.cues.lidTilt !== 0 || k.cues.warp > 0 || k.cues.chip).toBe(false);
+        expect(k.cues.crack || k.cues.lidTilt !== 0 || k.cues.warp > 0 || k.cues.chip || k.cues.stain).toBe(false);
         if (k.defect === 'mizukire') expect(k.cues.drip).toBeGreaterThanOrEqual(0.55);
         else expect(k.cues.stream).toBeGreaterThanOrEqual(0.55);
       }
-      // 良い急須のまぎらわしい手がかりは、不良よりはっきり弱い
+      // 良品には、まぎらわしい手がかり（鈍い音・雫・筋の揺れ）が出ない
       if (k.grade !== 'defect') {
-        expect(k.cues.drip).toBeLessThan(0.3);
-        expect(k.cues.stream).toBeLessThan(0.3);
+        expect(k.cues.dull).toBe(false);
+        expect(k.cues.drip).toBe(0);
+        expect(k.cues.stream).toBe(0);
       }
     }
     expect(seen).toBeGreaterThan(100);
@@ -99,24 +119,39 @@ describe('急須の生成', () => {
     for (let i = 0; i < 4000; i++) {
       const k = kyusuAt('seal', i);
       if (k.defect === 'futa') expect(k.cues.leak).toBeGreaterThanOrEqual(0.45);
-      else expect(k.cues.leak).toBeLessThan(0.3);
+      else expect(k.cues.leak).toBe(0);
     }
   });
 
-  it('名品以上は、ほとんど水の筋がきらめく', () => {
-    let rare = 0;
-    let fine = 0;
-    for (let s = 0; s < 200 && rare < 200; s++) {
+  it('良いところ（きらめき・響き・水の筋）は 0〜10 で、等級が高いほど平均が上がる', () => {
+    const sum: Record<string, { n: number; sparkle: number; ring: number; flow: number }> = {};
+    for (let s = 0; s < 400; s++) {
       for (let i = 0; i < 300; i++) {
-        const k = kyusuAt(`fine${s}`, i);
-        if (GRADE_RANK[k.grade] >= GRADE_RANK.meihin) {
-          rare++;
-          if (k.cues.fineStream) fine++;
+        const k = kyusuAt(`lv${s}`, i);
+        const c = k.cues;
+        for (const v of [c.sparkle, c.ring, c.flow]) {
+          expect(Number.isInteger(v)).toBe(true);
+          expect(v).toBeGreaterThanOrEqual(0);
+          expect(v).toBeLessThanOrEqual(10);
         }
-        if (k.grade === 'defect') expect(k.cues.fineStream).toBe(false);
+        // B品の山・鈍い音・筋の乱れる不良には、良いところが出ない
+        if (k.rush) expect(c.sparkle + c.ring + c.flow).toBe(0);
+        if (c.dull) expect(c.ring).toBe(0);
+        if (k.defect === 'dashi' || k.defect === 'kake') expect(c.flow).toBe(0);
+        // 不良品に出るのは段階 1 か 2 まで（まぎらわしさ）
+        if (k.grade === 'defect') expect(Math.max(c.sparkle, c.ring, c.flow)).toBeLessThanOrEqual(2);
+        const e = (sum[k.grade] ??= { n: 0, sparkle: 0, ring: 0, flow: 0 });
+        e.n++;
+        e.sparkle += c.sparkle;
+        e.ring += c.ring;
+        e.flow += c.flow;
       }
     }
-    expect(fine / rare).toBeGreaterThan(0.8);
+    const order = ['nami', 'ryo', 'jouhin', 'ippin', 'meihin', 'zeppin'] as const;
+    for (const key of ['sparkle', 'ring', 'flow'] as const) {
+      const avg = order.map((g) => sum[g]![key] / sum[g]!.n);
+      for (let i = 1; i < avg.length; i++) expect(avg[i]!).toBeGreaterThan(avg[i - 1]!);
+    }
   });
 
   it('札の呼び名', () => {
@@ -213,7 +248,7 @@ describe('釣り合い（手がかりを見る価値があるか）', () => {
     xs.sort((a, b) => a - b);
     return { mean: Math.round(xs.reduce((a, b) => a + b, 0) / runs), median: xs[runs / 2]! };
   };
-  const looksBad = (k: Kyusu) => k.cues.crack || k.cues.lidTilt !== 0 || k.cues.warp > 0 || k.cues.chip;
+  const looksBad = (k: Kyusu) => k.cues.crack || k.cues.lidTilt !== 0 || k.cues.warp > 0 || k.cues.chip || k.cues.stain;
   const smashSpam = play(() => 'smash', 110);
   const shipSpam = play(() => 'ship', 110);
   const soundOnly = play((k) => (k.rush || k.cues.dull ? 'smash' : 'ship'), 50);
@@ -238,6 +273,17 @@ describe('釣り合い（手がかりを見る価値があるか）', () => {
   it('注いで確かめると、見て聞くだけより稼げる', () => {
     expect(readAndPour.median).toBeGreaterThan(readCues.median);
     expect(readAndPour.mean).toBeGreaterThan(readCues.mean);
+  });
+});
+
+describe('良いところの確率表', () => {
+  it('どの表も 10 段階で、合計は 100% 以下', () => {
+    for (const odds of [SPARKLE_ODDS, RING_ODDS, FLOW_ODDS]) {
+      for (const row of Object.values(odds)) {
+        expect(row.length).toBe(GOOD_LEVELS);
+        expect(row.reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(100);
+      }
+    }
   });
 });
 

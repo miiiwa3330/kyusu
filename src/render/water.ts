@@ -75,13 +75,13 @@ class Stream {
   }
 
   /** 粒をつないで細い管にする。tip は注ぎ口の先（筋を注ぎ口につなげる） */
-  build(tip: THREE.Vector3 | null, tipRadius: number) {
-    const pts = [...this.pos];
-    const rad = [...this.rad];
-    const gap = [...this.gap];
+  build(tip: THREE.Vector3 | null, tipRadius: number, src: Stream = this, scale = 1) {
+    const pts = [...src.pos];
+    const rad = src.rad.map((r) => r * scale);
+    const gap = [...src.gap];
     if (tip && pts.length) {
       pts.push(tip);
-      rad.push(tipRadius);
+      rad.push(tipRadius * scale);
       gap.push(false);
     }
     const n = Math.min(pts.length, MAX_PTS);
@@ -158,7 +158,39 @@ interface Drop {
   size: number;
 }
 
-const SPARK_N = 8;
+const SPARK_N = 26;
+const MAX_MIST = 70;
+/**
+ * 水の筋の良さ（段階 0〜10）ごとの見せ方（2026-12-07 オーナー指定で 10 段階・えげつなく）：
+ * 筋の太さの倍率・金色の強さ（0 = 水の色、1 = 金）・筋を流れ落ちる光の粒の数・虹色に色が流れるか・
+ * 跳ねが金色か・注ぎ口の先の光・筋のまわりに舞う金の霧の数・筋を包む光の衣（太さの倍率。0 = なし）
+ */
+interface FlowStep {
+  width: number;
+  gold: number;
+  sparks: number;
+  rainbow: boolean;
+  splashGold: boolean;
+  tip: number;
+  mist: number;
+  halo: number;
+}
+const FLOW_STEPS: readonly FlowStep[] = [
+  { width: 1, gold: 0, sparks: 0, rainbow: false, splashGold: false, tip: 0, mist: 0, halo: 0 },
+  { width: 0.9, gold: 0, sparks: 0, rainbow: false, splashGold: false, tip: 0, mist: 0, halo: 0 },
+  { width: 0.82, gold: 0, sparks: 2, rainbow: false, splashGold: false, tip: 0, mist: 0, halo: 0 },
+  { width: 0.76, gold: 0.1, sparks: 3, rainbow: false, splashGold: false, tip: 0, mist: 0, halo: 0 },
+  { width: 0.7, gold: 0.3, sparks: 4, rainbow: false, splashGold: false, tip: 0, mist: 0, halo: 0 },
+  { width: 0.65, gold: 0.55, sparks: 6, rainbow: false, splashGold: false, tip: 0, mist: 0, halo: 0 },
+  { width: 0.6, gold: 0.8, sparks: 8, rainbow: false, splashGold: true, tip: 0, mist: 0, halo: 0 },
+  { width: 0.56, gold: 1, sparks: 11, rainbow: false, splashGold: true, tip: 0.5, mist: 14, halo: 0 },
+  { width: 0.52, gold: 1, sparks: 15, rainbow: true, splashGold: true, tip: 0.8, mist: 30, halo: 2.4 },
+  { width: 0.5, gold: 1, sparks: 20, rainbow: true, splashGold: true, tip: 1.1, mist: 50, halo: 3 },
+  { width: 0.48, gold: 1, sparks: 26, rainbow: true, splashGold: true, tip: 1.5, mist: 70, halo: 3.8 },
+];
+const flowLevel = (k: Kyusu | null | undefined) => Math.max(0, Math.min(10, k?.cues.flow ?? 0));
+const flowStep = (k: Kyusu | null | undefined) => FLOW_STEPS[flowLevel(k)]!;
+const _hue = new THREE.Color();
 
 export interface PourEmit {
   /** 0〜1 の水の量 */
@@ -169,7 +201,8 @@ export class Water {
   /** 雫が床・台に落ちた（音のため）。size は 0〜1 */
   onDrip: ((size: number) => void) | null = null;
   private material: THREE.MeshStandardMaterial;
-  private fineMaterial: THREE.MeshStandardMaterial;
+  /** 段階ごとの筋の材質（0 はふつうの水） */
+  private flowMaterials: THREE.MeshStandardMaterial[];
   private streams: Stream[];
   private drops: Drop[] = [];
   private dropMesh: THREE.InstancedMesh;
@@ -182,6 +215,16 @@ export class Water {
   private sparkPos = new Float32Array(SPARK_N * 3);
   private sparkCol = new Float32Array(SPARK_N * 4);
   private sparkPhase = Array.from({ length: SPARK_N }, () => Math.random());
+  /** 筋を包む光の衣（上の段階）・注ぎ口の先の光・舞う金の霧 */
+  private halo: Stream;
+  private haloMaterial: THREE.MeshBasicMaterial;
+  private tipGlow: THREE.Sprite;
+  private mist: THREE.Points;
+  private mistPos = new Float32Array(MAX_MIST * 3);
+  private mistVel = new Float32Array(MAX_MIST * 3);
+  private mistCol = new Float32Array(MAX_MIST * 4);
+  private mistLife = new Float32Array(MAX_MIST);
+  private mistNext = 0;
   private model: KyusuModel | null = null;
   private kyusu: Kyusu | null = null;
   private t = 0;
@@ -209,10 +252,16 @@ export class Water {
       envMapIntensity: 2.2,
       depthWrite: false,
     });
-    this.fineMaterial = this.material.clone();
-    this.fineMaterial.color.set(0xfff0cc);
-    this.fineMaterial.emissive.set(0x5a4010);
-    this.fineMaterial.opacity = 0.75;
+    this.flowMaterials = FLOW_STEPS.map((st, i) => {
+      if (i === 0) return this.material;
+      const m = this.material.clone();
+      // 段階が上がるほど澄んで明るく、3 からは金色を混ぜ、7 からは自ら強く光る（8 からは虹色に流れる。update で色を回す）
+      m.color.set(0xe8f4ff).lerp(new THREE.Color(0xffd27a), st.gold);
+      m.emissive.set(0x26384a).lerp(new THREE.Color(0x5a4010), st.gold);
+      if (i >= 7) m.emissive.set(0x9a6c1c);
+      m.opacity = Math.min(0.95, 0.72 + 0.025 * i);
+      return m;
+    });
     this.streams = [new Stream(this.material), new Stream(this.material)];
     for (const s of this.streams) scene.add(s.mesh);
 
@@ -259,6 +308,21 @@ export class Water {
     }));
     this.sparks.frustumCulled = false;
     scene.add(this.sparks);
+
+    const glowTex = new THREE.CanvasTexture(c);
+    this.haloMaterial = new THREE.MeshBasicMaterial({ color: 0xffd27a, transparent: true, opacity: 0.22, depthWrite: false, blending: THREE.AdditiveBlending });
+    this.halo = new Stream(this.haloMaterial);
+    this.halo.mesh.renderOrder = 3;
+    scene.add(this.halo.mesh);
+    this.tipGlow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xffe0a0, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+    this.tipGlow.visible = false;
+    scene.add(this.tipGlow);
+    const mg = new THREE.BufferGeometry();
+    mg.setAttribute('position', new THREE.BufferAttribute(this.mistPos, 3).setUsage(THREE.DynamicDrawUsage));
+    mg.setAttribute('color', new THREE.BufferAttribute(this.mistCol, 4).setUsage(THREE.DynamicDrawUsage));
+    this.mist = new THREE.Points(mg, new THREE.PointsMaterial({ size: 0.06, map: glowTex, vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+    this.mist.frustumCulled = false;
+    scene.add(this.mist);
   }
 
   /** 台の上の急須が替わった。前の急須の雫は離れて落ちる */
@@ -268,8 +332,10 @@ export class Water {
     this.kyusu = model?.kyusu ?? null;
     this.wasFlowing = 0;
     this.pouredFor = 0;
-    const fine = !!this.kyusu?.cues.fineStream;
-    for (const s of this.streams) s.mesh.material = fine ? this.fineMaterial : this.material;
+    const mat = this.flowMaterials[flowLevel(this.kyusu)]!;
+    for (const s of this.streams) s.mesh.material = mat;
+    // 6 から跳ねも金色
+    (this.splash.material as THREE.PointsMaterial).color.set(flowStep(this.kyusu).splashGold ? 0xffd27a : 0xdfefff);
   }
 
   clear() {
@@ -281,6 +347,11 @@ export class Water {
     this.splash.geometry.attributes.position!.needsUpdate = true;
     this.sparkCol.fill(0);
     this.sparks.geometry.attributes.color!.needsUpdate = true;
+    this.halo.clear();
+    this.tipGlow.visible = false;
+    this.mistLife.fill(0);
+    this.mistCol.fill(0);
+    this.mist.geometry.attributes.color!.needsUpdate = true;
     this.model = null;
     this.kyusu = null;
   }
@@ -344,6 +415,73 @@ export class Water {
     }
   }
 
+  /**
+   * 上の段階の水の筋の飾り：虹色に流れる色・筋を包む光の衣・注ぎ口の先の光・筋のまわりに舞う金の霧。
+   * 色は流れるだけで、明滅はさせない
+   */
+  private updateGlory(dt: number, tip: THREE.Vector3 | null) {
+    const step = flowStep(this.kyusu);
+    const lv = flowLevel(this.kyusu);
+    const mat = this.flowMaterials[lv]!;
+    if (step.rainbow) {
+      const h = (this.t * (lv >= 10 ? 0.5 : 0.3)) % 1;
+      mat.color.setHSL(h, 0.9, 0.62);
+      mat.emissive.setHSL(h, 0.9, 0.25);
+      this.haloMaterial.color.setHSL((h + 0.15) % 1, 0.9, 0.5);
+    } else this.haloMaterial.color.set(0xffd27a);
+    const pts = this.streams[0]!.pos;
+    // 光の衣
+    if (step.halo > 0 && pts.length > 2) this.halo.build(tip, this.streams[0]!.rad.at(-1) ?? 0.01, this.streams[0]!, step.halo);
+    else this.halo.clear();
+    this.haloMaterial.opacity = lv >= 10 ? 0.17 : 0.13;
+    // 注ぎ口の先の光（ゆっくり脈打つ）
+    this.tipGlow.visible = step.tip > 0 && !!tip;
+    if (tip && step.tip > 0) {
+      this.tipGlow.position.copy(tip);
+      this.tipGlow.scale.setScalar(0.22 * step.tip * (1 + 0.12 * Math.sin(this.t * 5)));
+      if (step.rainbow) this.tipGlow.material.color.setHSL((this.t * 0.4) % 1, 0.7, 0.75);
+    }
+    // 金の霧：筋の上から生まれ、ふわりと横へ広がりながらゆっくり落ちる
+    if (step.mist > 0 && pts.length > 3) {
+      const born = Math.min(6, Math.ceil(step.mist * dt * 2.2));
+      for (let b = 0; b < born; b++) {
+        const j = this.mistNext;
+        this.mistNext = (this.mistNext + 1) % step.mist;
+        const p = pts[Math.floor(Math.random() * pts.length)]!;
+        this.mistPos[j * 3] = p.x;
+        this.mistPos[j * 3 + 1] = p.y;
+        this.mistPos[j * 3 + 2] = p.z;
+        const a = Math.random() * Math.PI * 2;
+        this.mistVel[j * 3] = Math.cos(a) * 0.18;
+        this.mistVel[j * 3 + 1] = 0.05 + Math.random() * 0.1;
+        this.mistVel[j * 3 + 2] = Math.sin(a) * 0.18;
+        this.mistLife[j] = 0.8 + Math.random() * 0.6;
+      }
+    }
+    for (let j = 0; j < MAX_MIST; j++) {
+      if (this.mistLife[j]! <= 0) {
+        this.mistCol[j * 4 + 3] = 0;
+        continue;
+      }
+      this.mistLife[j]! -= dt;
+      this.mistVel[j * 3 + 1]! -= 0.25 * dt;
+      for (let ax = 0; ax < 3; ax++) this.mistPos[j * 3 + ax] = this.mistPos[j * 3 + ax]! + this.mistVel[j * 3 + ax]! * dt;
+      if (step.rainbow && j % 2 === 0) {
+        _hue.setHSL((this.t * 0.3 + j * 0.07) % 1, 0.8, 0.7);
+        this.mistCol[j * 4] = _hue.r;
+        this.mistCol[j * 4 + 1] = _hue.g;
+        this.mistCol[j * 4 + 2] = _hue.b;
+      } else {
+        this.mistCol[j * 4] = 1;
+        this.mistCol[j * 4 + 1] = 0.85;
+        this.mistCol[j * 4 + 2] = 0.45;
+      }
+      this.mistCol[j * 4 + 3] = Math.min(1, this.mistLife[j]!) * 0.9;
+    }
+    this.mist.geometry.attributes.position!.needsUpdate = true;
+    this.mist.geometry.attributes.color!.needsUpdate = true;
+  }
+
   private spawnSplash(p: THREE.Vector3, count: number, power: number) {
     for (let i = 0; i < count; i++) {
       const j = this.splashNext;
@@ -394,9 +532,8 @@ export class Water {
       // 水が出るのは、注ぎ口の先が下を向き始めてから
       const c = k.cues;
       this.pouredFor += dt;
-      const fine = c.fineStream;
       let speed = 0.45 + 0.95 * flow;
-      let r = (0.008 + 0.019 * flow) * (fine ? 0.6 : 1);
+      let r = (0.008 + 0.019 * flow) * flowStep(k).width;
       // 水切れの悪い急須は、少ない量のとき筋が注ぎ口の下へ巻き込む
       if (c.drip > 0.3 && flow < 0.4) {
         const cling = c.drip * (1 - flow / 0.4);
@@ -459,6 +596,7 @@ export class Water {
     for (let i = 0; i < landed.length; i += 2) this.spawnSplash(landed[i]!, 1, 0.8);
     this.streams[0]!.build(tipWorld, tipR);
     this.streams[1]!.build(null, 0);
+    this.updateGlory(dt, tipWorld);
 
     // 雫
     const m = new THREE.Matrix4();
@@ -523,11 +661,12 @@ export class Water {
     }
     this.splash.geometry.attributes.position!.needsUpdate = true;
 
-    // 名品のきらめき：筋の上を流れ落ちる
-    const fineOn = !!k?.cues.fineStream && this.streams[0]!.pos.length > 3;
+    // 良い筋のきらめき：筋の上を流れ落ちる（段階が上がるほど多く、金色に）
+    const step = flowStep(k);
+    const sparkOn = this.streams[0]!.pos.length > 3;
     const pts = this.streams[0]!.pos;
     for (let i = 0; i < SPARK_N; i++) {
-      if (!fineOn) {
+      if (!sparkOn || i >= step.sparks) {
         this.sparkCol[i * 4 + 3] = 0;
         continue;
       }
@@ -537,9 +676,16 @@ export class Water {
       this.sparkPos[i * 3 + 1] = p.y;
       this.sparkPos[i * 3 + 2] = p.z + 0.01;
       const tw = Math.max(0, Math.sin((this.t * 7 + i * 1.7) % (Math.PI * 2)));
-      this.sparkCol[i * 4] = 1;
-      this.sparkCol[i * 4 + 1] = 0.9;
-      this.sparkCol[i * 4 + 2] = 0.6;
+      if (step.rainbow) {
+        _hue.setHSL((this.t * 0.6 + i * 0.09) % 1, 0.85, 0.7);
+        this.sparkCol[i * 4] = _hue.r;
+        this.sparkCol[i * 4 + 1] = _hue.g;
+        this.sparkCol[i * 4 + 2] = _hue.b;
+      } else {
+        this.sparkCol[i * 4] = 1;
+        this.sparkCol[i * 4 + 1] = 1 - 0.1 * step.gold;
+        this.sparkCol[i * 4 + 2] = 1 - 0.4 * step.gold;
+      }
       this.sparkCol[i * 4 + 3] = Math.pow(tw, 3);
     }
     this.sparks.geometry.attributes.position!.needsUpdate = true;

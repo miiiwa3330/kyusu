@@ -6,6 +6,9 @@ import { esc, signedYen, yen } from '../lib/format';
 
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector<T>(sel)!;
 
+/** 響きの段階ごとの文字（6 から長さは同じで、大きさ・光・残響で上げる） */
+const RING_WORDS = ['キーン', 'キィーン', 'キィーーン', 'キィィーーン', 'キィィーーーン', 'キィィィーーーン'];
+const ringWord = (ring: number) => RING_WORDS[Math.min(ring, RING_WORDS.length - 1)]!;
 const defectName = (id: string | null) => DEFECTS.find((d) => d.id === id)?.name ?? '不良';
 
 export class Hud {
@@ -36,10 +39,17 @@ export class Hud {
 
   setScore(score: number, delta: number) {
     this.target = score;
-    this.moneyEl.classList.remove('bump', 'minus');
+    this.moneyEl.classList.remove('bump', 'minus', 'thud');
     void this.moneyEl.offsetWidth;
     if (delta > 0) this.moneyEl.classList.add('bump');
     if (delta < 0) this.moneyEl.classList.add('minus');
+  }
+
+  /** 札束が売上に届いたとき、数字をどすんと弾ませる */
+  bumpScore() {
+    this.moneyEl.classList.remove('thud');
+    void this.moneyEl.offsetWidth;
+    this.moneyEl.classList.add('thud');
   }
 
   /** 毎フレーム：数字を目標へ近づける */
@@ -147,14 +157,45 @@ export class Hud {
     this.bannerEl.innerHTML = '';
   }
 
-  /** 叩いた音の文字 */
-  onomatopoeia(dull: boolean) {
-    const el = document.createElement('div');
-    el.className = `onomato ${dull ? 'dull' : 'clear'}`;
-    el.textContent = dull ? 'コツッ' : 'キーン';
-    el.style.left = `${(Math.random() - 0.5) * 60}px`;
-    this.bubble.appendChild(el);
-    setTimeout(() => el.remove(), 820);
+  /**
+   * 叩いた音の文字。響きの段階（0〜10）が上がるほど、大きく・金色に・長く残る（音を消していても分かるように）。
+   * 7 からは同じ文字が残響のように遅れて重なり、10 は虹色に流れる
+   */
+  onomatopoeia(dull: boolean, ring = 0) {
+    const ms = dull ? 800 : 800 + 260 * ring;
+    const make = (cls: string, delay: number, dx: number, dy: number) => {
+      const el = document.createElement('div');
+      el.className = `onomato ${cls}`;
+      el.textContent = dull ? 'コツッ' : ringWord(ring);
+      el.style.left = `${dx}px`;
+      el.style.top = `${dy}px`;
+      el.style.animationDuration = `${ms}ms`;
+      el.style.animationDelay = `${delay}ms`;
+      this.bubble.appendChild(el);
+      setTimeout(() => el.remove(), ms + delay + 20);
+    };
+    const x = (Math.random() - 0.5) * (ring >= 7 ? 16 : 60);
+    make(dull ? 'dull' : `clear ring${ring}`, 0, x, 0);
+    // 残響：同じ場所から、少しずつ遅れて大きく広がりながら薄れていく
+    for (let i = 1; !dull && i <= ring - 6; i++) make(`clear ring${ring} echo`, i * 180, x, 0);
+  }
+
+  /** 響きの波紋：急須から輪が広がる。段階が上がるほど輪が多く・大きく・金色に（10 は虹色） */
+  ringWaves(x: number, y: number, ring: number) {
+    const n = ring >= 2 ? Math.ceil(ring / 2) : 0;
+    const host = this.bubble.parentElement ?? document.body;
+    for (let i = 0; i < n; i++) {
+      const el = document.createElement('div');
+      el.className = `ring-wave rw${ring}`;
+      el.style.left = `${x}px`;
+      el.style.top = `${y}px`;
+      const dur = 900 + ring * 110;
+      el.style.setProperty('--rw-scale', String(1.6 + ring * 0.45));
+      el.style.animationDuration = `${dur}ms`;
+      el.style.animationDelay = `${i * 150}ms`;
+      host.appendChild(el);
+      setTimeout(() => el.remove(), dur + i * 150 + 30);
+    }
   }
 
   flash(strength: number, color = '#fff6e8') {

@@ -2,17 +2,17 @@
 import { createRng } from './rng';
 import {
   DEFECTS,
-  FINE_STREAM,
-  GOOD_DULL,
   GRADES,
   GRADE_BY_ID,
   gradeAtLeast,
-  KILN_SPOTS,
   MAX_ACTIONS,
   POUR,
   SEAL,
   RUSH,
-  SPARKLE,
+  SPARKLE_ODDS,
+  RING_ODDS,
+  FLOW_ODDS,
+  type LevelOdds,
   type DefectId,
   type GradeId,
 } from './rules';
@@ -281,18 +281,20 @@ export interface KyusuCues {
   chip: boolean;
   /** 叩いたときに鈍い音がする */
   dull: boolean;
-  /** 窯変（焼きむら）の模様。不良ではない */
-  spots: boolean;
-  /** きらめき（良い品の気配） */
-  sparkle: boolean;
+  /** 汚れ（縁のくっきりしたはね・点・こすれ跡）が胴の片側に付いている */
+  stain: boolean;
+  /** 見た目のきらめき（良いところ。0 = なし、1〜10） */
+  sparkle: number;
+  /** 叩いた音の響き（良いところ。0 = ふつうの澄んだ音か鈍い音、1〜10） */
+  ring: number;
   /** 注ぎ終わりの雫の垂れ方（0 = すっと切れる、1 = 注ぎ口を伝ってぽたぽた垂れる） */
   drip: number;
   /** 水の筋の乱れ（0 = まっすぐ 1 本、1 = 大きく乱れる） */
   stream: number;
   /** 乱れ方：二股に割れる・ねじれる・ごぼごぼ途切れる */
   streamKind: StreamKind;
-  /** 水の筋が特に細くまっすぐで、きらめく（良い品の気配） */
-  fineStream: boolean;
+  /** 水の筋の美しさ（良いところ。0 = ふつう、1〜10。上がるほど細く金色に、8 から虹色） */
+  flow: number;
   /** 注ぎながら蓋の穴を押さえたときの漏れ（0 = ピタッと止まる、0.3 未満 = 少し遅れて止まる、それ以上 = 止まらない） */
   leak: number;
 }
@@ -363,6 +365,16 @@ export function isRushStart(seed: string, index: number): boolean {
   return isRush(seed, index) && (index === 0 || !isRush(seed, index - 1));
 }
 
+/** 段階 1〜10 の確率（%）から段階を引く。乱数は 1 回だけ使う */
+function level(rng: ReturnType<typeof createRng>, odds: LevelOdds): number {
+  let r = rng.range(0, 100);
+  for (let i = 0; i < odds.length; i++) {
+    r -= odds[i]!;
+    if (r < 0) return i + 1;
+  }
+  return 0;
+}
+
 const jitter = (color: number, rng: ReturnType<typeof createRng>, amount: number): number => {
   const ch = (shift: number) => {
     const v = (color >> shift) & 0xff;
@@ -395,12 +407,13 @@ export function kyusuAt(seed: string, index: number): Kyusu {
     warp: 0,
     chip: false,
     dull: false,
-    spots: false,
-    sparkle: false,
+    stain: false,
+    sparkle: 0,
+    ring: 0,
     drip: 0,
     stream: 0,
     streamKind: 'split',
-    fineStream: false,
+    flow: 0,
     leak: 0,
   };
   if (grade.id === 'defect') {
@@ -413,12 +426,12 @@ export function kyusuAt(seed: string, index: number): Kyusu {
       if (rule.id === 'futa') cues.lidTilt = rng.range(7, 12) * (rng.chance(0.5) ? 1 : -1);
       if (rule.id === 'yugami') cues.warp = rng.range(0.1, 0.16);
       if (rule.id === 'kake') cues.chip = true;
+      if (rule.id === 'yogore') cues.stain = true;
     }
-  } else {
-    cues.dull = rng.chance(GOOD_DULL);
   }
-  cues.spots = rng.chance(KILN_SPOTS);
-  cues.sparkle = !rush && rng.chance(SPARKLE[grade.id]);
+  // 良いところの段階は、乱数を 1 回ずつだけ使う（あとの形や色の出方を変えないため）
+  const sparkle = level(rng, SPARKLE_ODDS[grade.id]);
+  cues.sparkle = rush ? 0 : sparkle;
 
   const knob: KnobId = rng.pick(['ball', 'button', 'ring'] as const);
   const look: KyusuLook = {
@@ -438,18 +451,20 @@ export function kyusuAt(seed: string, index: number): Kyusu {
 
   // 注いだときの手がかり（ほかの手がかりのあとに引く。形や色の出方を変えないため）
   cues.streamKind = rng.pick(STREAM_KINDS);
-  const goodRange = () => rng.range(POUR.goodRange[0], POUR.goodRange[1]);
+  // 良品は雫がすっと切れ、筋はまっすぐ、穴を押さえればピタッと止まる（まぎらわしい手がかりは 2026-12-07 オーナー決定で消した）
   if (defect === 'mizukire') cues.drip = rng.range(POUR.defect[0], POUR.defect[1]);
-  else if (rng.chance(POUR.goodDrip)) cues.drip = goodRange();
-  cues.fineStream = rng.chance(FINE_STREAM[grade.id]);
+  const flow = level(rng, FLOW_ODDS[grade.id]);
+  cues.flow = rush || defect === 'dashi' || defect === 'kake' ? 0 : flow;
   if (defect === 'dashi') cues.stream = rng.range(POUR.defect[0], POUR.defect[1]);
   else if (defect === 'kake') {
     cues.stream = rng.range(POUR.kakeStream[0], POUR.kakeStream[1]);
     cues.streamKind = 'split';
-  } else if (!cues.fineStream && rng.chance(POUR.goodStream)) cues.stream = goodRange();
+  }
   // 蓋の穴を押さえたときの止まり方
   if (defect === 'futa') cues.leak = rng.range(SEAL.defect[0], SEAL.defect[1]);
-  else if (rng.chance(SEAL.goodSlow)) cues.leak = rng.range(SEAL.goodRange[0], SEAL.goodRange[1]);
+  // 叩いた音の響き（鈍い音の急須は響かない）
+  const ring = level(rng, RING_ODDS[grade.id]);
+  cues.ring = rush || cues.dull ? 0 : ring;
 
   // 絶品以上は、実在の名工の作（いちばん最後に引く。ほかの急須の出方を変えないため）
   let master: string | null = null;

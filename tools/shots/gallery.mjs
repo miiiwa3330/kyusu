@@ -41,10 +41,10 @@ const showWhere = async (name, cond) => {
 };
 
 for (const kiln of ['tokoname', 'banko', 'yixing', 'arita', 'bizen', 'kyo', 'kutani']) {
-  await showWhere(`kiln-${kiln}`, new Function('k', `return k.kiln === '${kiln}' && k.grade !== 'defect' && !k.cues.spots`));
+  await showWhere(`kiln-${kiln}`, new Function('k', `return k.kiln === '${kiln}' && k.grade !== 'defect'`));
 }
 for (const shape of ['sekihyo', 'seishi', 'tekkyu', 'hohin']) {
-  await showWhere(`shape-${shape}`, new Function('k', `return k.look.shape === '${shape}' && k.grade !== 'defect' && !k.cues.spots`));
+  await showWhere(`shape-${shape}`, new Function('k', `return k.look.shape === '${shape}' && k.grade !== 'defect'`));
 }
 // 実在の名工の作（絶品以上。出る数が少ないので広く探す）
 await page.evaluate(() => {
@@ -75,8 +75,14 @@ await showWhere('cue-crack', (k) => k.cues.crack);
 await showWhere('cue-lid', (k) => k.cues.lidTilt !== 0);
 await showWhere('cue-warp', (k) => k.cues.warp > 0);
 await showWhere('cue-chip', (k) => k.cues.chip);
-await showWhere('cue-spots', (k) => k.cues.spots && k.grade !== 'defect');
-await showWhere('sparkle-meihin', (k) => k.grade === 'meihin' && k.cues.sparkle);
+// 汚れは暗い土（明るい汚れ）と明るい地（暗い汚れ）の両方を見る
+await showWhere('cue-stain-dark', (k) => k.cues.stain && !k.rush && k.kiln === 'tokoname');
+await showWhere('cue-stain-light', (k) => k.cues.stain && !k.rush && k.kiln === 'arita');
+// きらめきの 5 段階
+for (const lv of [1, 2, 3, 4, 5]) {
+  await showWhere(`sparkle-${lv}`, new Function('k', `return k.cues.sparkle === ${lv} && k.kiln === 'tokoname'`));
+}
+await showWhere('sparkle-meihin', (k) => k.grade === 'meihin' && k.cues.sparkle >= 3);
 await page.evaluate(() => window.__kyusu.hud.banner('名品！<small>銘「月影」 230,000円</small>', 'g5', 5000));
 await page.waitForTimeout(500);
 await page.screenshot({ path: path.join(out, 'banner-gold.png') });

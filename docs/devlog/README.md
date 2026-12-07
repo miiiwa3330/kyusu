@@ -17,3 +17,4 @@ summary: 開発の経緯の目次。1 テーマ 1 ファイルで、なぜそう
 | 2026-12-07 | [`entries/2026-12-07-smash-sound.md`](entries/2026-12-07-smash-sound.md) | 割れる音を CC0 の陶器の録音に：ガラスっぽさの見立て・音の明るさで選んだ方法 |
 | 2026-12-07 | [`entries/2026-12-07-grades-and-reveal.md`](entries/2026-12-07-grades-and-reveal.md) | 9 段の等級・名工の作・札の色が上がる当たりの演出：出る割合・中央値で見る理由・時計を止めても検算が通る理由 |
 | 2026-12-07 | [`entries/2026-12-07-performance.md`](entries/2026-12-07-performance.md) | 古めのスマホのために：CPU を遅くした計測・描画の細かさの自動調整・次の急須を先に作る |
+| 2026-12-07 | [`entries/2026-12-07-yogore-and-good-levels.md`](entries/2026-12-07-yogore-and-good-levels.md) | 汚れの追加・まぎらわしい手がかりの削除・良いところ 10 段階：釣り合いの変化とつまずき |

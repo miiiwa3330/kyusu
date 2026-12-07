@@ -265,23 +265,6 @@ function gosai(ctx: CanvasRenderingContext2D, rng: Rng) {
   }
 }
 
-function spots(ctx: CanvasRenderingContext2D, rng: Rng) {
-  // 窯変：焼きむらの黒っぽいしみ（不良ではない）
-  const n = rng.int(2, 4);
-  for (let i = 0; i < n; i++) {
-    const x = rng.range(0, TEX_W);
-    const y = vy(rng.range(0.2, 0.85));
-    const r = rng.range(14, 34);
-    wrapDraw((dx) => {
-      const g = ctx.createRadialGradient(x + dx, y, 0, x + dx, y, r);
-      g.addColorStop(0, 'rgba(20, 12, 8, 0.45)');
-      g.addColorStop(1, 'rgba(20, 12, 8, 0)');
-      ctx.fillStyle = g;
-      ctx.fillRect(x + dx - r, y - r, r * 2, r * 2);
-    });
-  }
-}
-
 /** ひび：細い折れ線と枝。胴の一か所にだけ入る（回して見ないと見えないことがある） */
 function crack(ctx: CanvasRenderingContext2D, rng: Rng) {
   const x0 = rng.range(0, TEX_W);
@@ -314,6 +297,68 @@ function crack(ctx: CanvasRenderingContext2D, rng: Rng) {
     const [bx, by] = main[rng.int(2, main.length - 2)]!;
     walk(bx, by, rng.int(3, 5), rng.range(-1.6, 1.6), 1.3);
   }
+}
+
+/**
+ * 汚れ（不良）：胴の一か所に、縁のくっきりした釉や土のはね・細かい点・こすれ跡。
+ * 暗い土には明るい汚れ、明るい地には暗い汚れを付ける
+ */
+function stain(ctx: CanvasRenderingContext2D, rng: Rng, base: number) {
+  const lum = 0.299 * ((base >> 16) & 0xff) + 0.587 * ((base >> 8) & 0xff) + 0.114 * (base & 0xff);
+  const dark = lum < 120;
+  // 暗い土には白っぽい釉のはね、明るい地には茶黒い土・鉄のはね
+  const ink = dark ? [236, 226, 204] : [58, 40, 26];
+  const rgba = (a: number) => `rgba(${ink[0]}, ${ink[1]}, ${ink[2]}, ${a})`;
+  const cx = rng.range(0, TEX_W);
+  // 肩寄り（上から見下ろすカメラで見えやすい高さ）
+  const cy = vy(rng.range(0.55, 0.75));
+
+  // 形は先に決めておく（wrapDraw は左右に写して 3 回描くので、中で乱数を引かない）
+  const r0 = rng.range(16, 22);
+  const blob = Array.from({ length: 14 }, (_, i) => {
+    const a = (i / 14) * Math.PI * 2;
+    const r = r0 * rng.range(0.6, 1.25);
+    return [Math.cos(a) * r * 1.3, Math.sin(a) * r] as const;
+  });
+  const drops = Array.from({ length: rng.int(5, 9) }, () => {
+    const a = rng.range(0, Math.PI * 2);
+    const d = rng.range(r0 * 1.4, r0 * 3.2);
+    return [Math.cos(a) * d * 1.3, Math.sin(a) * d, rng.range(2.4, 5.5)] as const;
+  });
+  const dir = rng.chance(0.5) ? 1 : -1;
+  const scrapes = Array.from({ length: 3 }, () => {
+    const y = rng.range(-r0 * 0.6, r0 * 0.6);
+    return [y, rng.range(2, 3.5), dir * rng.range(r0 * 2.5, r0 * 4), y + rng.range(-6, 6)] as const;
+  });
+  const dots = Array.from({ length: rng.int(12, 18) }, () => [rng.range(-70, 70), rng.range(-34, 34), rng.range(2, 3.6)] as const);
+
+  wrapDraw((dx) => {
+    const x0 = cx + dx;
+    // はね：ふちがぎざぎざの塊 1 つと、まわりに飛んだ小さな粒
+    ctx.fillStyle = rgba(0.95);
+    ctx.beginPath();
+    blob.forEach(([x, y], i) => (i ? ctx.lineTo(x0 + x, cy + y) : ctx.moveTo(x0 + x, cy + y)));
+    ctx.closePath();
+    ctx.fill();
+    for (const [x, y, r] of drops) {
+      ctx.beginPath();
+      ctx.arc(x0 + x, cy + y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // こすれ跡：塊から横へ引きずった、かすれた細い線
+    ctx.strokeStyle = rgba(0.7);
+    ctx.lineCap = 'round';
+    for (const [y, w, x1, y1] of scrapes) {
+      ctx.lineWidth = w;
+      ctx.beginPath();
+      ctx.moveTo(x0 + dir * r0, cy + y);
+      ctx.lineTo(x0 + x1, cy + y1);
+      ctx.stroke();
+    }
+    // 細かい点（鉄粉）
+    ctx.fillStyle = rgba(0.85);
+    for (const [x, y, sz] of dots) ctx.fillRect(x0 + x, cy + y, sz, sz);
+  });
 }
 
 function bSticker(ctx: CanvasRenderingContext2D) {
@@ -357,8 +402,8 @@ export function paintKyusuTexture(k: Kyusu): HTMLCanvasElement {
   if (p === 'tsuru') tsuru(ctx, rng);
   if (p === 'akae') akae(ctx, rng);
   if (p === 'gosai') gosai(ctx, rng);
-  if (k.cues.spots) spots(ctx, rng);
   if (k.cues.crack) crack(ctx, rng);
+  if (k.cues.stain) stain(ctx, rng, base);
   if (k.rush) bSticker(ctx);
 
   grain(ctx, rng, isPorcelain(k.kiln) ? 6 : 16);

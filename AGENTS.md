@@ -150,6 +150,7 @@ Node 22 以上。`npm install` してから使う。
 | 型の確認 | `npm run check` |
 | 本番ビルド | `npm run build` |
 | スマホ幅の画面を撮って確かめる | `npm run shots`（開発サーバーを立ち上げてから。手元の Chrome を使う。画像は `tools/shots/out/`〔コミットしない〕。産地・取っ手・手がかりの一覧は `node tools/shots/gallery.mjs`、注ぐ様子の一覧は `node tools/shots/pour.mjs`、2 本指で蓋の穴を押さえる確かめは `node tools/shots/hole.mjs`、割れ方は `node tools/shots/shatter.mjs`、当たりの演出は `node tools/shots/reveal.mjs`） |
+| 評価項目・急須の種類・演出を一覧から選んで見る（開発用の図鑑） | 開発サーバーを立ち上げて http://localhost:5173/?catalog を開く（`src/dev/catalog.ts`。本番のビルドには入らない） |
 | 重さを測る（古いスマホのつもりで CPU を 4 倍遅くして 25 秒遊ぶ） | `node tools/shots/perf.mjs`（開発サーバーを立ち上げてから。結果は `docs/tech/stack.md`「重さ」へ） |
 | OGP 画像とホーム画面のアイコンを作り直す | `npm run og`（開発サーバーを立ち上げてから。`public/og.png`・`public/apple-touch-icon.png` を上書きする） |
 | 本番へ出す | `npm run deploy`（**頼まれたときだけ**。手順は [`docs/tech/deploy.md`](docs/tech/deploy.md)） |
@@ -173,6 +174,7 @@ src/
   audio/            効果音（sfx）：割れる音は public/sfx の録音、ほかは合成
   ui/               DOM の画面：タイトル・遊ぶ画面の表示・鑑定札・当たりの演出（reveal）・指の案内（coach）・結果・ランキング・共有画像
   lib/              API の呼び出し・端末への保存
+  dev/              開発用の図鑑（?catalog のときだけ読み込む。本番のビルドには入らない）
   main.ts           組み立て
   styles.css        色・文字・部品の値（デザインの値の正本）
 worker/             Cloudflare Worker（Hono）：API とランキングの保存（store）

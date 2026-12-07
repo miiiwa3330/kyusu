@@ -69,35 +69,85 @@ export const climbMs = (tier: number): number => {
   return ms;
 };
 
-/** 小判を、画面の点から売上の数字へ飛ばす。届くたびに onArrive */
-export function flyCoins(host: HTMLElement, from: { x: number; y: number }, to: HTMLElement, count: number, onArrive: () => void) {
+export type MoneyKind = 'coin' | 'bill' | 'bundle';
+
+/** 一度に飛ばす数の上限（多すぎると古いスマホで重くなる） */
+const MONEY_MAX: Record<MoneyKind, number> = { coin: 24, bill: 16, bundle: 12 };
+
+/**
+ * お金を、画面の点から売上の数字へ飛ばす。届くたびに onArrive。
+ * 小判：くるくる回ってすっと吸い込まれる。札：ひらひら舞ってから吸い込まれる。札束：重く弧を描いて、どさっと入る
+ * （2026-12-07 オーナー指定で、小判に札と札束を足した）
+ */
+export function flyMoney(
+  host: HTMLElement,
+  from: { x: number; y: number },
+  to: HTMLElement,
+  counts: Partial<Record<MoneyKind, number>>,
+  onArrive: (kind: MoneyKind) => void,
+) {
   const hr = host.getBoundingClientRect();
   const tr = to.getBoundingClientRect();
   const tx = tr.left + tr.width * 0.5 - hr.left;
   const ty = tr.top + tr.height * 0.5 - hr.top;
-  const n = Math.min(24, count);
-  for (let i = 0; i < n; i++) {
+  const fly = (kind: MoneyKind, i: number) => {
     const c = document.createElement('i');
-    c.className = 'coin';
+    c.className = kind;
     host.appendChild(c);
     const sx = from.x - hr.left + (Math.random() - 0.5) * 60;
     const sy = from.y - hr.top + (Math.random() - 0.5) * 30;
-    // 一度ふわっと散ってから、売上へ吸い込まれる
-    const mx = sx + (Math.random() - 0.5) * 160;
-    const my = sy - 60 - Math.random() * 90;
-    const delay = i * 28;
-    const a = c.animate(
-      [
+    let frames: Keyframe[];
+    let duration: number;
+    let delay: number;
+    if (kind === 'coin') {
+      // 一度ふわっと散ってから、売上へ吸い込まれる
+      const mx = sx + (Math.random() - 0.5) * 160;
+      const my = sy - 60 - Math.random() * 90;
+      frames = [
         { transform: `translate(${sx}px, ${sy}px) scale(0.4) rotateY(0deg)`, opacity: 0 },
         { transform: `translate(${mx}px, ${my}px) scale(1.1) rotateY(360deg)`, opacity: 1, offset: 0.4 },
         { transform: `translate(${tx}px, ${ty}px) scale(0.5) rotateY(900deg)`, opacity: 1 },
-      ],
-      { duration: 620 + Math.random() * 120, delay, easing: 'cubic-bezier(.5,0,.75,.5)', fill: 'backwards' },
-    );
+      ];
+      duration = 620 + Math.random() * 120;
+      delay = i * 28;
+    } else if (kind === 'bill') {
+      // 高く舞い上がり、左右に揺れながらひらひら落ちかけて、売上へ吸い込まれる
+      const mx = sx + (Math.random() - 0.5) * 220;
+      const my = sy - 110 - Math.random() * 120;
+      const sw = (Math.random() < 0.5 ? -1 : 1) * (30 + Math.random() * 30);
+      const r0 = (Math.random() - 0.5) * 60;
+      frames = [
+        { transform: `translate(${sx}px, ${sy}px) scale(0.5) rotate(${r0}deg) rotateX(0deg)`, opacity: 0 },
+        { transform: `translate(${mx}px, ${my}px) scale(1.15) rotate(${r0 + sw}deg) rotateX(180deg)`, opacity: 1, offset: 0.35 },
+        { transform: `translate(${mx + sw}px, ${my + 30}px) scale(1.1) rotate(${r0 - sw}deg) rotateX(320deg)`, opacity: 1, offset: 0.62 },
+        { transform: `translate(${tx}px, ${ty}px) scale(0.45) rotate(${r0}deg) rotateX(540deg)`, opacity: 1 },
+      ];
+      duration = 950 + Math.random() * 200;
+      delay = 90 + i * 55;
+    } else {
+      // 札束：重いので低く大きな弧。最後に売上の上でどさっと沈む
+      const mx = (sx + tx) / 2 + (Math.random() - 0.5) * 120;
+      // 弧の頂点は、出る所と売上の間（画面の上の外へ出ないように）
+      const my = Math.max(30, (sy + ty) / 2 - 40 - Math.random() * 60);
+      const r = (Math.random() - 0.5) * 50;
+      frames = [
+        { transform: `translate(${sx}px, ${sy}px) scale(0.6) rotate(${r}deg)`, opacity: 0 },
+        { transform: `translate(${mx}px, ${my}px) scale(1.35) rotate(${-r}deg)`, opacity: 1, offset: 0.45 },
+        { transform: `translate(${tx}px, ${ty - 10}px) scale(0.9) rotate(${r * 0.3}deg)`, opacity: 1, offset: 0.88 },
+        { transform: `translate(${tx}px, ${ty}px) scale(0.55) rotate(0deg)`, opacity: 1 },
+      ];
+      duration = 820 + Math.random() * 160;
+      delay = 200 + i * 110;
+    }
+    const a = c.animate(frames, { duration, delay, easing: 'cubic-bezier(.5,0,.75,.5)', fill: 'backwards' });
     a.onfinish = () => {
       c.remove();
-      onArrive();
+      onArrive(kind);
     };
+  };
+  for (const kind of ['coin', 'bill', 'bundle'] as const) {
+    const n = Math.min(MONEY_MAX[kind], counts[kind] ?? 0);
+    for (let i = 0; i < n; i++) fly(kind, i);
   }
 }
 

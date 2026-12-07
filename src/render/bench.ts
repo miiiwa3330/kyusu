@@ -155,70 +155,252 @@ interface Flight {
   arrive: () => void;
 }
 
-/** 良い品の気配：急須のまわりの小さなきらめき */
-class Sparkles {
-  readonly points: THREE.Points;
-  private base: Float32Array;
-  private col: Float32Array;
-  private phase: number[] = [];
-  private t = 0;
+/**
+ * 良いところ：見た目のきらめき（段階 1〜10）。段階が上がるほど、えげつなく派手にする（2026-12-07 オーナー指定）。
+ * 1〜5：胴のまわりの光の粒が増え、白から金色へ。6：後光。7：回る光の筋と、立ちのぼる金の粉。
+ * 8：虹色の粒・台を照らす光。9：天からの光の柱。10：すべてが最大で虹色に回る。
+ * 画面全体の点滅はしない（光は「流れる・回る・ゆっくり脈打つ」で見せる。docs/design/README.md「色」）
+ */
+const AURA_MAX_PTS = 110;
+const AURA_MAX_DUST = 90;
+interface AuraStep {
+  /** 胴のまわりの粒の数・大きさ・またたきの速さ・金色の強さ（0 = 白、1 = 金）・虹色の粒の割合 */
+  n: number;
+  size: number;
+  speed: number;
+  gold: number;
+  rainbow: number;
+  /** 後光の大きさ（0 = なし）・回る光の筋の強さ・立ちのぼる粉の数・光の柱の強さ・台を照らす光 */
+  halo: number;
+  rays: number;
+  dust: number;
+  pillar: number;
+  light: number;
+}
+const AURA_STEPS: readonly AuraStep[] = [
+  { n: 0, size: 0, speed: 0, gold: 0, rainbow: 0, halo: 0, rays: 0, dust: 0, pillar: 0, light: 0 },
+  { n: 3, size: 0.11, speed: 2.4, gold: 0, rainbow: 0, halo: 0, rays: 0, dust: 0, pillar: 0, light: 0 },
+  { n: 5, size: 0.12, speed: 2.6, gold: 0, rainbow: 0, halo: 0, rays: 0, dust: 0, pillar: 0, light: 0 },
+  { n: 8, size: 0.13, speed: 2.8, gold: 0.15, rainbow: 0, halo: 0, rays: 0, dust: 0, pillar: 0, light: 0 },
+  { n: 12, size: 0.15, speed: 3.2, gold: 0.4, rainbow: 0, halo: 0, rays: 0, dust: 0, pillar: 0, light: 0 },
+  { n: 18, size: 0.17, speed: 3.6, gold: 0.7, rainbow: 0, halo: 0, rays: 0, dust: 0, pillar: 0, light: 0 },
+  { n: 26, size: 0.19, speed: 4, gold: 0.9, rainbow: 0, halo: 0.6, rays: 0, dust: 0, pillar: 0, light: 0 },
+  { n: 36, size: 0.21, speed: 4.4, gold: 1, rainbow: 0, halo: 0.85, rays: 0.5, dust: 24, pillar: 0, light: 0 },
+  { n: 50, size: 0.23, speed: 4.8, gold: 1, rainbow: 0.3, halo: 1.05, rays: 0.8, dust: 44, pillar: 0, light: 1 },
+  { n: 72, size: 0.25, speed: 5.3, gold: 1, rainbow: 0.5, halo: 1.3, rays: 1, dust: 66, pillar: 0.7, light: 1.8 },
+  { n: 110, size: 0.28, speed: 6, gold: 1, rainbow: 0.8, halo: 1.7, rays: 1.35, dust: 90, pillar: 1.2, light: 2.8 },
+];
+export const auraStep = (level: number): AuraStep => AURA_STEPS[Math.max(0, Math.min(10, level))]!;
+const _rainbow = new THREE.Color();
 
-  constructor() {
-    const N = 7;
-    this.base = new Float32Array(N * 3);
-    this.col = new Float32Array(N * 4);
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(this.base, 3));
-    geo.setAttribute('color', new THREE.BufferAttribute(this.col, 4));
-    const c = document.createElement('canvas');
-    c.width = c.height = 64;
-    const ctx = c.getContext('2d')!;
-    const g = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
-    g.addColorStop(0, 'rgba(255,255,255,1)');
-    g.addColorStop(0.2, 'rgba(255,240,200,0.8)');
-    g.addColorStop(1, 'rgba(255,220,150,0)');
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, 64, 64);
+/** 丸くぼかした光の絵（粒・後光に使う） */
+function glowTexture(cross: boolean): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const ctx = c.getContext('2d')!;
+  const g = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+  g.addColorStop(0, 'rgba(255,255,255,1)');
+  g.addColorStop(0.2, 'rgba(255,248,230,0.8)');
+  g.addColorStop(1, 'rgba(255,240,210,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 64, 64);
+  if (cross) {
     ctx.fillStyle = 'rgba(255,255,255,0.9)';
     ctx.fillRect(31, 4, 2, 56);
     ctx.fillRect(4, 31, 56, 2);
-    this.points = new THREE.Points(
-      geo,
-      new THREE.PointsMaterial({
-        size: 0.16,
-        map: new THREE.CanvasTexture(c),
-        vertexColors: true,
-        transparent: true,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-      }),
-    );
-    for (let i = 0; i < N; i++) this.phase.push(Math.random() * Math.PI * 2);
+  }
+  return new THREE.CanvasTexture(c);
+}
+
+/** 放射状の光の筋（後ろで回す） */
+function raysTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = c.height = 256;
+  const ctx = c.getContext('2d')!;
+  ctx.translate(128, 128);
+  const n = 18;
+  for (let i = 0; i < n; i++) {
+    ctx.rotate((Math.PI * 2) / n);
+    const g = ctx.createLinearGradient(0, 0, 0, -128);
+    g.addColorStop(0, 'rgba(255,255,255,0.9)');
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(-7 - (i % 3) * 3, -128);
+    ctx.lineTo(7 + (i % 3) * 3, -128);
+    ctx.closePath();
+    ctx.fill();
+  }
+  return new THREE.CanvasTexture(c);
+}
+
+/** 縦に上ほど薄くなる帯（光の柱） */
+function pillarTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 4;
+  c.height = 128;
+  const ctx = c.getContext('2d')!;
+  const g = ctx.createLinearGradient(0, 128, 0, 0);
+  g.addColorStop(0, 'rgba(255,255,255,0.9)');
+  g.addColorStop(0.4, 'rgba(255,255,255,0.35)');
+  g.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 4, 128);
+  return new THREE.CanvasTexture(c);
+}
+
+const additive = { transparent: true, depthWrite: false, blending: THREE.AdditiveBlending } as const;
+
+class Aura {
+  /** 胴に貼りつく粒（急須と一緒に回る） */
+  readonly points: THREE.Points;
+  /** 後光・光の筋・粉・柱（急須と一緒に動くが、回らない） */
+  readonly group = new THREE.Group();
+  private base = new Float32Array(AURA_MAX_PTS * 3);
+  private col = new Float32Array(AURA_MAX_PTS * 4);
+  private phase = Array.from({ length: AURA_MAX_PTS }, () => Math.random() * Math.PI * 2);
+  private material: THREE.PointsMaterial;
+  private halo: THREE.Sprite;
+  private rays: THREE.Sprite;
+  private pillar: THREE.Mesh;
+  private dust: THREE.Points;
+  private dustPos = new Float32Array(AURA_MAX_DUST * 3);
+  private dustCol = new Float32Array(AURA_MAX_DUST * 4);
+  private dustSeed = Array.from({ length: AURA_MAX_DUST }, () => Math.random());
+  private t = 0;
+  private level = 0;
+  private radius = 0.3;
+  private height = 0.4;
+
+  constructor() {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(this.base, 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(this.col, 4));
+    this.material = new THREE.PointsMaterial({ size: 0.16, map: glowTexture(true), vertexColors: true, ...additive });
+    this.points = new THREE.Points(geo, this.material);
+    this.points.frustumCulled = false;
+
+    this.halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(false), color: 0xffd27a, opacity: 0.6, ...additive }));
+    this.rays = new THREE.Sprite(new THREE.SpriteMaterial({ map: raysTexture(), color: 0xffe3a0, opacity: 0.5, ...additive }));
+    // 後光と光の筋は急須のうしろに見せる（急須の胴に隠れるよう、深さは比べる）
+    this.halo.renderOrder = this.rays.renderOrder = 1;
+    const pm = new THREE.MeshBasicMaterial({ map: pillarTexture(), color: 0xfff0c0, opacity: 0.5, side: THREE.DoubleSide, ...additive });
+    this.pillar = new THREE.Mesh(new THREE.CylinderGeometry(1, 1.25, 1, 24, 1, true), pm);
+    const dg = new THREE.BufferGeometry();
+    dg.setAttribute('position', new THREE.BufferAttribute(this.dustPos, 3));
+    dg.setAttribute('color', new THREE.BufferAttribute(this.dustCol, 4));
+    this.dust = new THREE.Points(dg, new THREE.PointsMaterial({ size: 0.07, map: glowTexture(false), vertexColors: true, ...additive }));
+    this.dust.frustumCulled = false;
+    this.group.add(this.halo, this.rays, this.pillar, this.dust);
   }
 
-  place(model: KyusuModel) {
-    const N = this.phase.length;
+  place(model: KyusuModel, level: number) {
+    const step = auraStep(level);
+    this.level = level;
+    this.radius = model.radius;
+    this.height = model.height;
+    const N = step.n;
     for (let i = 0; i < N; i++) {
       const a = (i / N) * Math.PI * 2 + Math.random();
-      const v = 0.25 + Math.random() * 0.6;
-      this.base[i * 3] = Math.cos(a) * model.radius * 1.02;
-      this.base[i * 3 + 1] = v * model.height;
-      this.base[i * 3 + 2] = Math.sin(a) * model.radius * 1.02;
+      const v = 0.15 + Math.random() * 0.8;
+      // 上の段階は、胴から少し離れたところにも粒を散らす
+      const out = 1.02 + (level >= 8 ? Math.random() * 0.35 : 0);
+      this.base[i * 3] = Math.cos(a) * model.radius * out;
+      this.base[i * 3 + 1] = v * model.height * (level >= 8 ? 1.3 : 1);
+      this.base[i * 3 + 2] = Math.sin(a) * model.radius * out;
     }
+    this.points.geometry.setDrawRange(0, N);
     this.points.geometry.attributes.position!.needsUpdate = true;
+    this.material.size = step.size;
     model.spin.add(this.points);
+
+    const R = model.radius;
+    const cy = model.height * 0.5;
+    this.halo.visible = step.halo > 0;
+    this.halo.position.set(0, cy, -0.05);
+    this.halo.scale.setScalar(R * 4.2 * step.halo);
+    this.rays.visible = step.rays > 0;
+    this.rays.position.set(0, cy, -0.1);
+    this.rays.scale.setScalar(R * 6.5 * step.rays);
+    this.pillar.visible = step.pillar > 0;
+    this.pillar.scale.set(R * 1.5, 4, R * 1.5);
+    this.pillar.position.set(0, 2 - 0.05, 0);
+    this.dust.visible = step.dust > 0;
+    this.dust.geometry.setDrawRange(0, step.dust);
+    model.root.add(this.group);
+  }
+
+  remove() {
+    this.points.removeFromParent();
+    this.group.removeFromParent();
+    this.level = 0;
   }
 
   update(dt: number) {
     this.t += dt;
-    for (let i = 0; i < this.phase.length; i++) {
-      const s = Math.max(0, Math.sin(this.t * 3.2 + this.phase[i]!));
-      this.col[i * 4] = 1;
-      this.col[i * 4 + 1] = 0.95;
-      this.col[i * 4 + 2] = 0.8;
-      this.col[i * 4 + 3] = Math.pow(s, 6);
+    const lv = this.level;
+    if (!lv) return;
+    const step = auraStep(lv);
+    const t = this.t;
+    for (let i = 0; i < step.n; i++) {
+      const s = Math.max(0, Math.sin(t * step.speed + this.phase[i]!));
+      // 白（1, 0.97, 0.9）から金（1, 0.82, 0.38）へ。上の段階は粒の一部が虹色に回る
+      let r = 1;
+      let g = 0.97 - 0.15 * step.gold;
+      let b = 0.9 - 0.52 * step.gold;
+      if (step.rainbow > 0 && (i * 0.618) % 1 < step.rainbow) {
+        const c = _rainbow.setHSL((t * 0.35 + i * 0.13) % 1, 0.85, 0.65);
+        r = c.r;
+        g = c.g;
+        b = c.b;
+      }
+      this.col[i * 4] = r;
+      this.col[i * 4 + 1] = g;
+      this.col[i * 4 + 2] = b;
+      this.col[i * 4 + 3] = Math.pow(s, lv >= 8 ? 4 : 6);
     }
     this.points.geometry.attributes.color!.needsUpdate = true;
+
+    // 後光はゆっくり脈打つ（明滅はさせない）。光の筋は回り、上の段階は虹色に色が流れる
+    const rainbowOn = lv >= 9;
+    const hm = this.halo.material;
+    hm.opacity = 0.45 + 0.15 * Math.sin(t * 1.6);
+    if (rainbowOn) hm.color.setHSL((t * 0.12) % 1, 0.7, 0.7);
+    const rm = this.rays.material;
+    rm.rotation = t * (0.25 + 0.15 * step.rays);
+    rm.opacity = 0.35 + 0.15 * Math.sin(t * 1.1);
+    if (rainbowOn) rm.color.setHSL((t * 0.2 + 0.5) % 1, 0.8, 0.72);
+    const pm = this.pillar.material as THREE.MeshBasicMaterial;
+    pm.opacity = (0.32 + 0.08 * Math.sin(t * 1.3)) * step.pillar;
+    if (lv >= 10) pm.color.setHSL((t * 0.1) % 1, 0.6, 0.8);
+
+    // 立ちのぼる金の粉：台のまわりから上がって、上で消える
+    const R = this.radius * 1.6;
+    for (let i = 0; i < step.dust; i++) {
+      const sd = this.dustSeed[i]!;
+      const life = (t * (0.25 + sd * 0.3) + sd) % 1;
+      const a = sd * 40 + t * 0.3;
+      const rr = R * (0.5 + ((sd * 7) % 1) * 0.6);
+      this.dustPos[i * 3] = Math.cos(a) * rr;
+      this.dustPos[i * 3 + 1] = life * this.height * 3;
+      this.dustPos[i * 3 + 2] = Math.sin(a) * rr;
+      let r = 1;
+      let g = 0.85;
+      let b = 0.45;
+      if (lv >= 9 && i % 2 === 0) {
+        const c = _rainbow.setHSL((sd + t * 0.2) % 1, 0.8, 0.7);
+        r = c.r;
+        g = c.g;
+        b = c.b;
+      }
+      this.dustCol[i * 4] = r;
+      this.dustCol[i * 4 + 1] = g;
+      this.dustCol[i * 4 + 2] = b;
+      this.dustCol[i * 4 + 3] = Math.sin(life * Math.PI) * 0.9;
+    }
+    this.dust.geometry.attributes.position!.needsUpdate = true;
+    this.dust.geometry.attributes.color!.needsUpdate = true;
   }
 }
 
@@ -237,7 +419,9 @@ export class Bench {
   private shards: ShardWorld;
   private marks: WallMarks;
   private flights: Flight[] = [];
-  private sparkles = new Sparkles();
+  private aura = new Aura();
+  /** 急須が台に乗った・離れたときの、見た目のきらめきの段階（0 = なし）。画面のふちの光と音のため */
+  onAura: ((level: number) => void) | null = null;
   private wobble = 0;
   private lidRattle = 0;
   private water: Water;
@@ -413,8 +597,11 @@ export class Bench {
     this.current = model;
     this.water.setModel(model);
     this.moving.push({ model, t: 0, dur: ms / 1000, kind: kind === 'slide' ? 'enter-slide' : 'enter-drop' });
-    if (k.cues.sparkle) this.sparkles.place(model);
-    else this.sparkles.points.removeFromParent();
+    this.aura.remove();
+    if (k.cues.sparkle > 0) this.aura.place(model, k.cues.sparkle);
+    // 台を照らす光（上の段階のきらめき）
+    this.glowTarget = auraStep(k.cues.sparkle).light;
+    this.onAura?.(k.cues.sparkle);
     this.lidRattle = k.cues.lidTilt !== 0 ? 1 : 0;
     return model;
   }
@@ -428,7 +615,7 @@ export class Bench {
     if (!model) return;
     this.current = null;
     this.water.setModel(null);
-    this.sparkles.points.removeFromParent();
+    this.clearAura();
     this.moving = this.moving.filter((m) => m.model !== model);
     const from = model.root.position.clone();
     const fromTilt = model.root.rotation.z;
@@ -450,7 +637,7 @@ export class Bench {
     if (!model) return 0;
     this.current = null;
     this.water.setModel(null);
-    this.sparkles.points.removeFromParent();
+    this.clearAura();
     this.moving = this.moving.filter((m) => m.model !== model);
     // 持っている途中・入ってくる途中なら、いまの位置から投げる
     this.hold = null;
@@ -487,8 +674,22 @@ export class Bench {
     this.wobble = 1;
   }
 
+  /** きらめきを消す（台から急須が離れた） */
+  private clearAura() {
+    this.aura.remove();
+    this.glowTarget = 0;
+    this.onAura?.(0);
+  }
+
+  /** 台を照らす光を一瞬強くする（響きの上の段階） */
+  flare(amount: number) {
+    this.glow.intensity = Math.max(this.glow.intensity, amount);
+  }
+
   /** 新しい回の始まりに、破片と急須を片付ける */
   reset() {
+    this.aura.remove();
+    this.onAura?.(0);
     this.disposePrepared();
     this.glowTarget = 0;
     this.glow.intensity = 0;
@@ -534,7 +735,7 @@ export class Bench {
     }
     this.marks.update(dt);
     this.shards.update(dt);
-    this.sparkles.update(realDt);
+    this.aura.update(realDt);
     // 光は消さずに強さ 0 で置いておく（光の数が変わると、すべての材質の作り直しで一瞬止まるため）
     this.glow.intensity += (this.glowTarget - this.glow.intensity) * (1 - Math.exp(-realDt * 6));
 
