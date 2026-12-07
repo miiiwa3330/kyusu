@@ -14,7 +14,7 @@ import { Bench } from './render/bench';
 import { whenIdle } from './render/perf';
 import { PED_H, Stage } from './render/stage';
 import { paintKyusuTexture } from './render/texture';
-import { COACH_IDLE_MS, COACH_TOUCH_QUIET_MS, Coach } from './ui/coach';
+import { COACH_IDLE_MS, COACH_POUR_UNTIL, COACH_TOUCH_QUIET_MS, Coach } from './ui/coach';
 import { Hud } from './ui/hud';
 import { BigReveal, climbMs, climbTag, flyCoins, type RevealFx } from './ui/reveal';
 import { renderShareImage, xIntentUrl } from './ui/share';
@@ -70,7 +70,15 @@ function updateHoleFinger() {
 function showCoach() {
   const p = stage.worldToScreen(new THREE.Vector3(0, PED_H + 0.28, 0));
   const r = app.getBoundingClientRect();
-  coach.show(p.x - r.left, p.y - r.top);
+  coach.show(p.x - r.left, p.y - r.top, storage.pourTaught < COACH_POUR_UNTIL);
+}
+
+/** 傾けて注ぎ始めた回数を数える（遊んでいる間だけ。注ぐ案内をいつまで出すか） */
+let wasPouring = false;
+function countPour() {
+  const pouring = mode === 'playing' && bench.tiltPouring;
+  if (pouring && !wasPouring) storage.pourTaught = storage.pourTaught + 1;
+  wasPouring = pouring;
 }
 
 sfx.setMuted(storage.muted);
@@ -674,6 +682,7 @@ stage.onUpdate(() => {
   lastFrame = now;
   hud.update(dt);
   updateHoleFinger();
+  countPour();
   if (mode !== 'playing') coach.hide();
   else if (!coach.shown && !down && !bench.holding && bench.current) {
     // しばらく割る・出荷がなく、画面にも触れていなければ、指で操作を見せる

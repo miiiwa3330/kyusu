@@ -1106,6 +1106,126 @@ h1 {
   }
 }
 
+/* 注ぐ案内を入れるとき：1 周を 3 つに分ける（割る → 出荷 → 注ぐ）。文字は指の左に出す（右へ動くので） */
+.coach-hand.pour {
+  display: none;
+}
+
+#coach.with-pour .coach-hand {
+  animation-duration: 5.1s;
+}
+
+#coach.with-pour .coach-hand.up {
+  animation-name: coach3-up;
+}
+
+#coach.with-pour .coach-hand.down {
+  animation-name: coach3-down;
+}
+
+#coach.with-pour .coach-hand.pour {
+  display: block;
+  animation-name: coach3-pour;
+}
+
+.coach-hand.pour span {
+  left: auto;
+  right: 60px;
+  text-align: right;
+}
+
+.coach-hand.pour b {
+  color: var(--mizu);
+}
+
+@keyframes coach3-up {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(1.08);
+  }
+  5.3% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  9.3% {
+    opacity: 1;
+    transform: translateY(0) scale(0.94);
+  }
+  24% {
+    opacity: 1;
+    transform: translateY(-170px) scale(0.94);
+  }
+  29.3% {
+    opacity: 0;
+    transform: translateY(-200px) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-200px);
+  }
+}
+
+@keyframes coach3-down {
+  0%,
+  33.3% {
+    opacity: 0;
+    transform: translateY(-10px) scale(1.08);
+  }
+  38.7% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  42.7% {
+    opacity: 1;
+    transform: translateY(0) scale(0.94);
+  }
+  57.3% {
+    opacity: 1;
+    transform: translateY(170px) scale(0.94);
+  }
+  62.7% {
+    opacity: 0;
+    transform: translateY(200px) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(200px);
+  }
+}
+
+/* 置いて押す → 少し持ち上げる → 右へゆっくり押して（傾けて）止める → 離す */
+@keyframes coach3-pour {
+  0%,
+  66.7% {
+    opacity: 0;
+    transform: translate(0, 10px) scale(1.08) rotate(0deg);
+  }
+  70.6% {
+    opacity: 1;
+    transform: translate(0, 0) scale(1) rotate(0deg);
+  }
+  73.5% {
+    opacity: 1;
+    transform: translate(0, 0) scale(0.94) rotate(0deg);
+  }
+  78.4% {
+    opacity: 1;
+    transform: translate(0, -36px) scale(0.94) rotate(0deg);
+  }
+  89.2% {
+    opacity: 1;
+    transform: translate(64px, -36px) scale(0.94) rotate(14deg);
+  }
+  95.1% {
+    opacity: 1;
+    transform: translate(64px, -36px) scale(0.94) rotate(14deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(64px, -44px) scale(1) rotate(14deg);
+  }
+}
+
 /* ───── 蓋の穴を押さえる白い指（押さえている間と、押さえ方の案内） ───── */
 #hole-finger {
   position: absolute;
